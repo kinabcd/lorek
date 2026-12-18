@@ -1,0 +1,546 @@
+package library
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/kinabcd/lorek/internal/fsutil"
+)
+
+// Origin links a book to a series of an online source (spec §8): the
+// chapters downloaded from there go into that book.
+type Origin struct {
+	Source string `json:"source"` // config source ID
+	ID     string `json:"id"`     // series ID in that source
+	// Book is the book of the remote series whose chapters go here, for
+	// series of several books such as novels; "" takes every chapter.
+	Book string `json:"book,omitempty"`
+	// Units maps a remote chapter ID to the unit of the book downloaded
+	// from it.
+	Units map[string]string `json:"units,omitempty"`
+	// NoAutoUpdate leaves the book out of the automatic check for new
+	// chapters (spec §8.5).
+	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
+	// Hidden lists remote chapters not wanted in the book: the series page
+	// does not offer them, and automatic updates and "download all" skip
+	// them. Downloading one anyway takes it off the list.
+	Hidden []string `json:"hidden,omitempty"`
+}
+
+// IsHidden reports whether remote chapter id is hidden from the book.
+func (o *Origin) IsHidden(id string) bool {
+	return o != nil && slices.Contains(o.Hidden, id)
+}
+
+// Follow links a series to an online series (spec §8.5): a volume that
+// appears there later becomes a new book, linked to it, and all its
+// chapters are downloaded. The books are linked one by one with Origin.
+type Follow struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
+	// NoAutoUpdate stops looking for new volumes.
+	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
+}
+
+// OriginRef is the part of a book origin shown on the bookshelf.
+type OriginRef struct {
+	Book       string `json:"book"`
+	Source     string `json:"source"`
+	ID         string `json:"id"`
+	RemoteBook string `json:"remoteBook,omitempty"`
+}
+
+// migrateOrigin moves the series-wide origin of older series.json files to
+// the book its units are in.
+func (m *Meta) migrateOrigin(books []string) {
+	o := m.Origin
+	if o == nil {
+		return
+	}
+	m.Origin = nil
+	count := map[string]int{}
+	for _, ref := range o.Units {
+		if b, _, ok := strings.Cut(ref, "/"); ok {
+			count[b]++
+		}
+	}
+	book := ""
+	for _, b := range books {
+		if book == "" || count[b] > count[book] {
+			book = b
+		}
+	}
+	if count[book] == 0 {
+		switch {
+		case slices.Contains(books, "-"):
+			book = "-"
+		case len(books) > 0:
+			book = books[len(books)-1]
+		default:
+			return
+		}
+	}
+	if m.Origins[book] != nil {
+		return
+	}
+	units := map[string]string{}
+	for ch, ref := range o.Units {
+		if b, u, ok := strings.Cut(ref, "/"); ok && b == book {
+			units[ch] = u
+		}
+	}
+	m.Origins = maps.Clone(m.Origins)
+	if m.Origins == nil {
+		m.Origins = map[string]*Origin{}
+	}
+	m.Origins[book] = &Origin{Source: o.Source, ID: o.ID, Units: units, NoAutoUpdate: o.NoAutoUpdate}
+}
+
+// Origins lists the books linked to online sources.
+func (s *Series) Origins() []OriginRef {
+	var out []OriginRef
+	for _, b := range s.Books {
+		if o := b.Origin; o != nil {
+			out = append(out, OriginRef{b.ID, o.Source, o.ID, o.Book})
+		}
+	}
+	return out
+}
+
+// OriginUnit returns the unit of book bid downloaded for a remote chapter,
+// when it still exists.
+func (s *Series) OriginUnit(bid, chapter string) (string, bool) {
+	b := s.FindBook(bid)
+	if b == nil || b.Origin == nil {
+		return "", false
+	}
+	uid, ok := b.Origin.Units[chapter]
+	if !ok {
+		return "", false
+	}
+	_, u := s.FindUnit(bid, uid)
+	return uid, u != nil
+}
+
+// FindOrigin returns the series linked to a remote series and its first
+// book linked there, or "" when there is none. bid is "" for a series that
+// follows the remote series without a linked book yet.
+func (l *Library) FindOrigin(source, id string) (sid, bid string) {
+	for _, sum := range l.List() {
+		for _, o := range sum.Origins {
+			if o.Source == source && o.ID == id {
+				return sum.ID, o.Book
+			}
+		}
+		if f := sum.Follow; f != nil && f.Source == source && f.ID == id {
+			return sum.ID, ""
+		}
+	}
+	return "", ""
+}
+
+// SetFollow makes series sid follow a remote series, or stops it with nil.
+func (l *Library) SetFollow(sid string, f *Follow) (*Series, error) {
+	return l.changeFollow(sid, func(*Follow) (*Follow, error) {
+		if f == nil {
+			return nil, nil
+		}
+		c := *f
+		return &c, nil
+	})
+}
+
+// SetFollowAuto turns the automatic check for new volumes on or off.
+func (l *Library) SetFollowAuto(sid string, on bool) (*Series, error) {
+	return l.changeFollow(sid, func(f *Follow) (*Follow, error) {
+		if f == nil {
+			return nil, invalid("series follows no online series")
+		}
+		f.NoAutoUpdate = !on
+		return f, nil
+	})
+}
+
+func (l *Library) changeFollow(sid string, change func(f *Follow) (*Follow, error)) (*Series, error) {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.readSeries(sid)
+	if err != nil {
+		return nil, err
+	}
+	m := metaForWrite(s)
+	var cur *Follow
+	if m.Follow != nil {
+		c := *m.Follow
+		cur = &c
+	}
+	if m.Follow, err = change(cur); err != nil {
+		return nil, err
+	}
+	if err := l.writeMeta(sid, m); err != nil {
+		return nil, err
+	}
+	return l.done(sid)
+}
+
+// OriginBook returns the book linked to book rbook of a remote series, or
+// nil.
+func (s *Series) OriginBook(source, id, rbook string) *Book {
+	for i := range s.Books {
+		if o := s.Books[i].Origin; o != nil && o.Source == source && o.ID == id && (o.Book == "" || o.Book == rbook) {
+			return &s.Books[i]
+		}
+	}
+	return nil
+}
+
+// changeOrigin changes the origin of book bid of a series under the
+// series lock; change gets a copy, or nil, and returns the new origin.
+func (l *Library) changeOrigin(sid, bid string, change func(o *Origin) (*Origin, error)) (*Series, error) {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.bookOf(sid, bid, "")
+	if err != nil {
+		return nil, err
+	}
+	m := metaForWrite(s)
+	var cur *Origin
+	if o := m.Origins[bid]; o != nil {
+		c := *o
+		c.Units = maps.Clone(o.Units)
+		c.Hidden = slices.Clone(o.Hidden)
+		cur = &c
+	}
+	next, err := change(cur)
+	if err != nil {
+		return nil, err
+	}
+	m.Origins = maps.Clone(m.Origins)
+	if next == nil {
+		delete(m.Origins, bid)
+	} else {
+		if m.Origins == nil {
+			m.Origins = map[string]*Origin{}
+		}
+		m.Origins[bid] = next
+	}
+	if err := l.writeMeta(sid, m); err != nil {
+		return nil, err
+	}
+	return l.done(sid)
+}
+
+// Link points book bid to book rbook of a remote series ("" for all its
+// chapters), with units mapping the chapter IDs there to units of the book.
+// The automatic update setting is kept, and so are the hidden chapters when
+// the book stays linked to the same remote series.
+func (l *Library) Link(sid, bid, source, id, rbook string, units map[string]string) (*Series, error) {
+	return l.changeOrigin(sid, bid, func(o *Origin) (*Origin, error) {
+		n := &Origin{Source: source, ID: id, Book: rbook, Units: maps.Clone(units)}
+		if o != nil {
+			n.NoAutoUpdate = o.NoAutoUpdate
+			if o.Source == source && o.ID == id {
+				n.Hidden = o.Hidden
+			}
+		}
+		return n, nil
+	})
+}
+
+// SetHidden hides remote chapters from book bid, or shows them again.
+func (l *Library) SetHidden(sid, bid string, chapters []string, hidden bool) (*Series, error) {
+	return l.changeOrigin(sid, bid, func(o *Origin) (*Origin, error) {
+		if o == nil {
+			return nil, invalid("book has no origin")
+		}
+		for _, ch := range chapters {
+			i := slices.Index(o.Hidden, ch)
+			switch {
+			case hidden && i < 0 && ch != "":
+				o.Hidden = append(o.Hidden, ch)
+			case !hidden && i >= 0:
+				o.Hidden = slices.Delete(o.Hidden, i, i+1)
+			}
+		}
+		if len(o.Hidden) == 0 {
+			o.Hidden = nil
+		}
+		return o, nil
+	})
+}
+
+// OriginChapters lists the remote chapters that unit uid of book bid was
+// downloaded from.
+func (s *Series) OriginChapters(bid, uid string) []string {
+	b := s.FindBook(bid)
+	if b == nil || b.Origin == nil {
+		return nil
+	}
+	var out []string
+	for ch, u := range b.Origin.Units {
+		if u == uid {
+			out = append(out, ch)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// downloaded records that remote chapter went into unit uid of origin o:
+// a copy of o, with the chapter no longer hidden.
+func downloaded(o *Origin, chapter, uid string) *Origin {
+	n := *o
+	n.Units = maps.Clone(o.Units)
+	if n.Units == nil {
+		n.Units = map[string]string{}
+	}
+	n.Units[chapter] = uid
+	n.Hidden = slices.DeleteFunc(slices.Clone(o.Hidden), func(x string) bool { return x == chapter })
+	if len(n.Hidden) == 0 {
+		n.Hidden = nil
+	}
+	return &n
+}
+
+// Unlink removes the online source of book bid.
+func (l *Library) Unlink(sid, bid string) (*Series, error) {
+	return l.changeOrigin(sid, bid, func(*Origin) (*Origin, error) { return nil, nil })
+}
+
+// SetAutoUpdate turns the automatic check for new chapters of book bid on
+// or off.
+func (l *Library) SetAutoUpdate(sid, bid string, on bool) (*Series, error) {
+	return l.changeOrigin(sid, bid, func(o *Origin) (*Origin, error) {
+		if o == nil {
+			return nil, invalid("book has no origin")
+		}
+		o.NoAutoUpdate = !on
+		return o, nil
+	})
+}
+
+// ImportChapter adds the cbz read from r to comic book bid, which must be
+// linked to a source. The unit is named after title, with " (2)", " (3)"…
+// added when the name is taken, and recorded under the remote chapter ID.
+func (l *Library) ImportChapter(sid, bid, title, chapter string, r io.Reader) (*Series, string, error) {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.bookOf(sid, bid, KindComic)
+	if err != nil {
+		return nil, "", err
+	}
+	if s.FindBook(bid).Origin == nil {
+		return nil, "", invalid("book has no origin")
+	}
+	book := join(sid, bid)
+	uid := ""
+	for i := 1; uid == ""; i++ {
+		name := title
+		if i > 1 {
+			name = fmt.Sprintf("%s (%d)", title, i)
+		}
+		base, err := encode(name)
+		if err != nil {
+			return nil, "", err
+		}
+		if !l.taken(book, base+".cbz") {
+			uid = base + ".cbz"
+		}
+	}
+	tmp := join(book, fsutil.TempName(uid))
+	if err := l.copyTo(tmp, r); err != nil {
+		return nil, "", err
+	}
+	if err := l.checkCBZ(tmp); err != nil {
+		l.root.Remove(tmp)
+		return nil, "", invalid("%s: %v", title, err)
+	}
+	if err := l.root.Rename(tmp, join(book, uid)); err != nil {
+		l.root.Remove(tmp)
+		return nil, "", err
+	}
+	s, err = l.readSeries(sid)
+	if err != nil {
+		return nil, "", err
+	}
+	m := metaForWrite(s)
+	if o := m.Origins[bid]; o != nil {
+		m.Origins = maps.Clone(m.Origins)
+		m.Origins[bid] = downloaded(o, chapter, uid)
+		if err := l.writeMeta(sid, m); err != nil {
+			return nil, "", err
+		}
+	}
+	s, err = l.done(sid)
+	return s, uid, err
+}
+
+// ArticleImage is an image of a downloaded article: Ref is how the markdown
+// refers to it, Ext its extension such as ".jpg".
+type ArticleImage struct {
+	Ref  string
+	Ext  string
+	Data []byte
+}
+
+// ImportArticle adds a downloaded article to novel book bid, which must be
+// linked to a source. The unit is named after title like ImportChapter
+// names it; the images go under images/ and the markdown is changed to
+// refer to them there. catalog, when given, is the chapter IDs of the
+// remote book in the order of the source: the units downloaded from it are
+// then ordered so, keeping an order changed by hand (see catalogOrder).
+func (l *Library) ImportArticle(sid, bid, title, chapter, markdown string, images []ArticleImage, catalog []string) (*Series, string, error) {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.bookOf(sid, bid, KindNovel)
+	if err != nil {
+		return nil, "", err
+	}
+	if s.FindBook(bid).Origin == nil {
+		return nil, "", invalid("book has no origin")
+	}
+	book := join(sid, bid)
+	uid := ""
+	for i := 1; uid == ""; i++ {
+		name := title
+		if i > 1 {
+			name = fmt.Sprintf("%s (%d)", title, i)
+		}
+		base, err := encode(name)
+		if err != nil {
+			return nil, "", err
+		}
+		if !l.taken(book, base+".md") {
+			uid = base + ".md"
+		}
+	}
+	if len(images) > 0 {
+		dir := join(book, "images")
+		if err := l.root.MkdirAll(dir, 0o755); err != nil {
+			return nil, "", err
+		}
+		// Markdown link targets cannot hold spaces and the like.
+		safe := strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
+				return r
+			}
+			return '_'
+		}, strings.TrimSuffix(uid, ".md"))
+		n := 1
+		for _, img := range images {
+			if imageType("x"+img.Ext) == "" {
+				return nil, "", invalid("%s: not an image", img.Ref)
+			}
+			file := ""
+			for ; file == "" || l.taken(dir, file); n++ {
+				file = fmt.Sprintf("%s-%03d%s", safe, n, img.Ext)
+			}
+			if err := fsutil.WriteFileIn(l.root, join(dir, file), 0o644, func(w io.Writer) error {
+				_, err := w.Write(img.Data)
+				return err
+			}); err != nil {
+				return nil, "", err
+			}
+			markdown = strings.ReplaceAll(markdown, "]("+img.Ref+")", "](images/"+file+")")
+			markdown = strings.ReplaceAll(markdown, "]("+img.Ref+" ", "](images/"+file+" ")
+		}
+	}
+	if err := l.writeText(join(book, uid), markdown); err != nil {
+		return nil, "", err
+	}
+	m := metaForWrite(s)
+	if o := m.Origins[bid]; o != nil {
+		n := downloaded(o, chapter, uid)
+		m.Origins = maps.Clone(m.Origins)
+		m.Origins[bid] = n
+		if len(catalog) > 0 {
+			m.Order = catalogOrder(m.Order, bid, n.Units, catalog, chapter)
+		}
+		if err := l.writeMeta(sid, m); err != nil {
+			return nil, "", err
+		}
+	}
+	s, err = l.done(sid)
+	return s, uid, err
+}
+
+// catalogOrder returns order after chapter of the source became a unit of
+// book bid (units maps the chapter IDs of the book to its units; catalog
+// lists the chapters in the order of the source). A book without an order
+// gets one in the order of the source: by name 後記 would come before 第1話.
+// A book with one keeps it, as it may have been changed by hand: the new unit
+// goes after the unit of the chapter before it in the source, or before that
+// of the chapter after it, or else last.
+func catalogOrder(order *Order, bid string, units map[string]string, catalog []string, chapter string) *Order {
+	o := Order{Units: map[string][]string{}}
+	if order != nil {
+		o.Books = order.Books
+		maps.Copy(o.Units, order.Units)
+	}
+	list := slices.Clone(o.Units[bid])
+	defer func() { o.Units[bid] = list }()
+	if len(list) == 0 {
+		for _, ch := range catalog {
+			if u := units[ch]; u != "" && !slices.Contains(list, u) {
+				list = append(list, u)
+			}
+		}
+		return &o
+	}
+	uid := units[chapter]
+	if uid == "" || slices.Contains(list, uid) {
+		return &o
+	}
+	at := slices.Index(catalog, chapter)
+	if at < 0 {
+		list = append(list, uid)
+		return &o
+	}
+	for k := at - 1; k >= 0; k-- {
+		if i := slices.Index(list, units[catalog[k]]); units[catalog[k]] != "" && i >= 0 {
+			list = slices.Insert(list, i+1, uid)
+			return &o
+		}
+	}
+	for _, ch := range catalog[at+1:] {
+		if i := slices.Index(list, units[ch]); units[ch] != "" && i >= 0 {
+			list = slices.Insert(list, i, uid)
+			return &o
+		}
+	}
+	list = append(list, uid)
+	return &o
+}
+
+// originsAfterMove updates the origins of meta m after unit uid of book bid
+// became nid in book toBook, and reports whether they changed. A unit moved
+// to another book no longer counts as downloaded for its old book.
+func originsAfterMove(m *Meta, bid, uid, toBook, nid string) bool {
+	o := m.Origins[bid]
+	if o == nil {
+		return false
+	}
+	changed := false
+	n := *o
+	n.Units = maps.Clone(o.Units)
+	for ch, u := range n.Units {
+		if u != uid {
+			continue
+		}
+		changed = true
+		if toBook == bid {
+			n.Units[ch] = nid
+		} else {
+			delete(n.Units, ch)
+		}
+	}
+	if changed {
+		m.Origins = maps.Clone(m.Origins)
+		m.Origins[bid] = &n
+	}
+	return changed
+}

@@ -1,0 +1,241 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kinabcd/lorek/internal/config"
+	"github.com/kinabcd/lorek/pkg/plugin"
+)
+
+// Settings of online sources (spec §8.1). The source types, which name the
+// plugin programs, come only from config.json: the API never returns or
+// changes them. Values of password fields come back as keepPassword.
+
+// testTimeout covers starting a plugin and its first request.
+const testTimeout = 60 * time.Second
+
+type sourceTypeInfo struct {
+	ID       string         `json:"id"`
+	Name     string         `json:"name"`
+	Settings []plugin.Field `json:"settings"`
+	// Error says why the plugin could not be asked for its settings.
+	Error string `json:"error,omitempty"`
+}
+
+// listSourceTypes asks every plugin for its settings, starting it if it has
+// not answered before.
+func (s *Server) listSourceTypes(w http.ResponseWriter, r *http.Request) {
+	types := s.config().SourceTypes
+	ids := slices.Sorted(maps.Keys(types))
+	out := make([]sourceTypeInfo, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			t := sourceTypeInfo{ID: id, Name: types[id].Name, Settings: []plugin.Field{}}
+			if h := s.hosts[id]; h == nil {
+				t.Error = "not available until Lorek restarts"
+			} else if info, err := h.Info(r.Context()); err != nil {
+				t.Error = err.Error()
+			} else {
+				t.Settings = info.Settings
+				if t.Name == "" {
+					t.Name = info.Name
+				}
+			}
+			if t.Name == "" {
+				t.Name = id
+			}
+			out[i] = t
+		})
+	}
+	wg.Wait()
+	writeJSON(w, http.StatusOK, out)
+}
+
+// secretFields returns the password fields of a type, from what its plugin
+// said before; ok is false when it has not answered yet.
+func (s *Server) secretFields(typ string) (secret map[string]bool, ok bool) {
+	h := s.hosts[typ]
+	if h == nil {
+		return nil, false
+	}
+	info := h.CachedInfo()
+	if info == nil {
+		return nil, false
+	}
+	secret = map[string]bool{}
+	for _, f := range info.Settings {
+		if f.Type == plugin.FieldPassword {
+			secret[f.Key] = true
+		}
+	}
+	return secret, true
+}
+
+// maskSources hides the values of password fields. While a plugin has not
+// said which fields those are, every value of its sources is hidden.
+func (s *Server) maskSources(list []config.Source) []config.Source {
+	out := slices.Clone(list)
+	for i, src := range out {
+		secret, known := s.secretFields(src.Type)
+		settings := maps.Clone(src.Settings)
+		for k, v := range settings {
+			if v != "" && (!known || secret[k]) {
+				settings[k] = keepPassword
+			}
+		}
+		out[i].Settings = settings
+	}
+	return out
+}
+
+func (s *Server) maskConfig(c config.Config) config.Config {
+	c.SourceTypes = nil
+	c.Sources = s.maskSources(c.Sources)
+	return c
+}
+
+// unmask puts back the stored values of settings sent as keepPassword.
+func unmask(list []config.Source, stored []config.Source) []config.Source {
+	out := slices.Clone(list)
+	for i, src := range out {
+		settings := maps.Clone(src.Settings)
+		for k, v := range settings {
+			if v != keepPassword {
+				continue
+			}
+			settings[k] = ""
+			for _, o := range stored {
+				if o.ID == src.ID && o.Type == src.Type {
+					settings[k] = o.Settings[k]
+				}
+			}
+		}
+		out[i].Settings = settings
+	}
+	return out
+}
+
+// startPlugins asks the plugins of the listed sources for their settings,
+// so that their password fields are known.
+func (s *Server) startPlugins(ctx context.Context, list []config.Source) {
+	var wg sync.WaitGroup
+	seen := map[string]bool{}
+	for _, src := range list {
+		h := s.hosts[src.Type]
+		if h == nil || seen[src.Type] {
+			continue
+		}
+		seen[src.Type] = true
+		wg.Go(func() { h.Info(ctx) })
+	}
+	wg.Wait()
+}
+
+func (s *Server) getSources(w http.ResponseWriter, r *http.Request) {
+	list := s.config().Sources
+	s.startPlugins(r.Context(), list)
+	writeJSON(w, http.StatusOK, s.maskSources(list))
+}
+
+// putSources replaces the list of online sources (spec §8.1).
+func (s *Server) putSources(w http.ResponseWriter, r *http.Request) {
+	var list []config.Source
+	if !decode(w, r, &list) {
+		return
+	}
+	c := s.config()
+	c.Sources = list
+	if c.Sources == nil {
+		c.Sources = []config.Source{}
+	}
+	if s.saveConfig(r.Context(), w, c) {
+		writeJSON(w, http.StatusOK, s.maskSources(s.config().Sources))
+	}
+}
+
+// checkRequired reports a required setting left empty, when the plugin is
+// there to say which ones are required.
+func (s *Server) checkRequired(ctx context.Context, src config.Source) error {
+	h := s.hosts[src.Type]
+	if h == nil {
+		return nil
+	}
+	info, err := h.Info(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, f := range info.Settings {
+		if f.Required && strings.TrimSpace(src.Settings[f.Key]) == "" {
+			return fmt.Errorf("source %s: %s is required", src.ID, f.Label)
+		}
+	}
+	return nil
+}
+
+// testSource connects to a source that may not be saved yet.
+func (s *Server) testSource(w http.ResponseWriter, r *http.Request) {
+	var src config.Source
+	if !decode(w, r, &src) {
+		return
+	}
+	src = unmask([]config.Source{src}, s.config().Sources)[0]
+	if err := src.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h := s.hosts[src.Type]
+	if h == nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source type %q", src.Type))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	defer cancel()
+	if err := s.checkRequired(ctx, src); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	catalogs, categories, err := h.Test(ctx, src.Settings)
+	if err != nil {
+		remoteFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"catalogs": catalogs, "categories": categories})
+}
+
+// saveConfig validates and stores c, putting back the settings sent as
+// keepPassword and keeping the stored source types. It writes the error
+// response and reports false on failure.
+func (s *Server) saveConfig(ctx context.Context, w http.ResponseWriter, c config.Config) bool {
+	// Masked values are not empty, so this can run before unmasking, and
+	// outside the lock, since it may start plugins.
+	for _, src := range c.Sources {
+		if err := s.checkRequired(ctx, src); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return false
+		}
+	}
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	c.SourceTypes = s.cfg.SourceTypes
+	c.Sources = unmask(c.Sources, s.cfg.Sources)
+	if err := c.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	if err := config.Save(s.configPath(), c); err != nil {
+		fail(w, err)
+		return false
+	}
+	s.cfg = c
+	setServices(s.hosts, c.FlareSolverr)
+	s.setRemotes(c.Sources)
+	return true
+}

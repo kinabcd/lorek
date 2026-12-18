@@ -1,0 +1,677 @@
+// Types and calls for the HTTP API (spec §4.4). Path segments are file names
+// that may contain %XX escapes (spec §2.3), so every segment is encoded.
+
+export type Kind = "novel" | "comic" | "";
+export type Status = "ongoing" | "completed";
+export type ViewMode = "single" | "webtoon";
+export type Direction = "ltr" | "rtl";
+
+export interface ProgressSummary {
+  book: string;
+  unit: string;
+  bookTitle: string;
+  unitTitle: string;
+  page: number;
+  finished: number;
+  updatedAt: string;
+}
+
+export interface Summary {
+  id: string;
+  type: Kind;
+  name: string;
+  authors: string[];
+  tags: string[];
+  status: Status;
+  hasCover: boolean;
+  coverVersion: string;
+  books: number;
+  units: number;
+  progress: ProgressSummary | null;
+  // books downloading from online sources
+  origins?: { book: string; source: string; id: string }[];
+  updatedAt: string;
+}
+
+export interface Unit {
+  id: string;
+  title: string;
+  mode: "md" | "cbz" | "dir";
+  finished: boolean;
+}
+
+export interface Book {
+  id: string;
+  title: string;
+  units: Unit[];
+  // the online source the book downloads from (spec §8)
+  origin?: BookOrigin;
+}
+
+export interface BookOrigin {
+  source: string;
+  id: string;
+  // book is the volume of the remote series whose chapters go here.
+  book?: string;
+  units?: Record<string, string>;
+  noAutoUpdate?: boolean;
+  // remote chapters hidden from the book
+  hidden?: string[];
+}
+
+export interface Progress {
+  book: string;
+  unit: string;
+  page: number;
+  position: number;
+  updatedAt?: string;
+  finished: Record<string, string[]>;
+}
+
+export interface Series {
+  id: string;
+  type: Kind;
+  name: string;
+  authors: string[];
+  tags: string[];
+  status: Status;
+  summary: string;
+  viewMode: ViewMode | "";
+  direction: Direction | "";
+  metaSource: "series.json" | "comicinfo" | "default";
+  hasCover: boolean;
+  coverVersion: string;
+  books: Book[];
+  // follow links the series to an online series for the volumes it adds.
+  follow?: SeriesFollow;
+  progress: Progress | null;
+  updatedAt: string;
+}
+
+export interface SeriesFollow {
+  source: string;
+  id: string;
+  noAutoUpdate?: boolean;
+}
+
+export interface EditableMeta {
+  name: string;
+  authors: string[];
+  tags: string[];
+  status: Status;
+  summary: string;
+  viewMode?: ViewMode | "";
+  direction?: Direction | "";
+}
+
+export interface UnitRef {
+  book: string;
+  unit: string;
+  title: string;
+  bookTitle: string;
+}
+
+export interface Article {
+  title: string;
+  markdown: string;
+  prev: UnitRef | null;
+  next: UnitRef | null;
+  etag: string;
+}
+
+export interface Page {
+  name: string;
+  w: number;
+  h: number;
+}
+
+export interface Chapter {
+  title: string;
+  mode: "cbz" | "dir" | "remote";
+  pages: Page[];
+  prev: UnitRef | null;
+  next: UnitRef | null;
+  etag: string;
+}
+
+export interface Config {
+  version: number;
+  listen: string;
+  maxUploadMB: number;
+  novel: { fontSize: number; lineHeight: number; maxWidth: number; theme: "auto" | "light" | "dark" | "sepia" };
+  comic: {
+    defaultViewMode: ViewMode;
+    defaultDirection: Direction;
+    singlePreload: number;
+    webtoonKeepBefore: number;
+    webtoonKeepAfter: number;
+    webtoonMaxWidth: number;
+  };
+  sources: SourceConfig[];
+  // hours between checks for new chapters of downloaded online series; 0 = off
+  autoUpdateHours: number;
+  // FlareSolverr endpoint offered to every source plugin; absent when unset
+  flaresolverr?: string;
+  // the bookshelf's default tag filters
+  shelf: { includeTags: string[]; excludeTags: string[] };
+  dataDir?: string;
+}
+
+// An online source: one set of settings of a source type (a plugin set up
+// in config.json).
+export interface SourceConfig {
+  id: string;
+  type: string;
+  name: string;
+  // stored values of password fields come back as KEEP_PASSWORD
+  settings?: Record<string, string>;
+  // added to every series put on the bookshelf from this source
+  tags?: string[];
+  // series put on the bookshelf from this source are not updated
+  // automatically unless asked; those already there keep their setting
+  noAutoUpdate?: boolean;
+}
+
+export interface SourceField {
+  key: string;
+  label: string;
+  type: "text" | "url" | "password";
+  required?: boolean;
+  default?: string;
+  placeholder?: string;
+  help?: string;
+}
+
+export interface SourceType {
+  id: string;
+  name: string;
+  settings: SourceField[];
+  // why the plugin could not be asked for its settings
+  error?: string;
+}
+
+export const KEEP_PASSWORD = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+export interface CountItem {
+  name: string;
+  count: number;
+}
+
+export interface PlanItem {
+  keep?: string;
+  upload?: string;
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export function path(...parts: string[]): string {
+  return parts.map(encodeURIComponent).join("/");
+}
+
+async function request<T>(method: string, url: string, init: RequestInit = {}): Promise<{ data: T; res: Response }> {
+  const res = await fetch(url, { ...init, method });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      msg = (await res.json()).error ?? msg;
+    } catch {
+      // not JSON
+    }
+    throw new ApiError(res.status, errorText(res.status, msg));
+  }
+  const text = await res.text();
+  return { data: (text ? JSON.parse(text) : undefined) as T, res };
+}
+
+function errorText(status: number, msg: string): string {
+  switch (status) {
+    case 409:
+      if (!msg.startsWith("already exists: ")) return msg;
+      return msg.includes("請先") ? msg.replace(/^already exists: /, "") : "名稱已存在：" + msg.replace(/^already exists: /, "");
+    case 412:
+      return "檔案已在其他地方被修改";
+    case 413:
+      return "上傳的檔案太大";
+    default:
+      return msg;
+  }
+}
+
+function json<T>(method: string, url: string, body?: unknown): Promise<T> {
+  return request<T>(method, url, {
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((r) => r.data);
+}
+
+function form<T>(method: string, url: string, fd: FormData, headers: Record<string, string> = {}): Promise<{ data: T; res: Response }> {
+  return request<T>(method, url, { body: fd, headers });
+}
+
+// ---- bookshelf ----
+
+export const listSeries = () => json<Summary[]>("GET", "/api/series");
+export const listTags = () => json<CountItem[]>("GET", "/api/tags");
+export const listAuthors = () => json<CountItem[]>("GET", "/api/authors");
+export const rescan = () => json<Summary[]>("POST", "/api/rescan");
+export const getConfig = () => json<Config>("GET", "/api/config");
+// putConfig leaves the online sources alone when c has none.
+export const putConfig = (c: Omit<Config, "sources"> & { sources?: SourceConfig[] }) => json<Config>("PUT", "/api/config", c);
+export const getSources = () => json<SourceConfig[]>("GET", "/api/sources");
+export const putSources = (list: SourceConfig[]) => json<SourceConfig[]>("PUT", "/api/sources", list);
+export const testSource = (src: SourceConfig) => json<{ catalogs: number; categories: number }>("POST", "/api/sources/test", src);
+export const getSourceTypes = () => json<SourceType[]>("GET", "/api/source-types");
+
+export function coverURL(id: string, version: string): string {
+  return `/api/series/${path(id)}/cover?v=${encodeURIComponent(version)}`;
+}
+
+// ---- series ----
+
+export const getSeries = (sid: string) => json<Series>("GET", `/api/series/${path(sid)}`);
+export const createSeries = (folder: string, type: Kind, meta: EditableMeta) =>
+  json<Series>("POST", "/api/series", { folder, type, ...meta });
+export const renameSeries = (sid: string, folder: string) => json<Series>("PATCH", `/api/series/${path(sid)}`, { folder });
+export const deleteSeries = (sid: string) => json<void>("DELETE", `/api/series/${path(sid)}`);
+export const saveMeta = (sid: string, meta: EditableMeta) => json<Series>("PUT", `/api/series/${path(sid)}/meta`, meta);
+export const saveOrder = (sid: string, order: { books: string[]; units: Record<string, string[]> }) =>
+  json<Series>("PUT", `/api/series/${path(sid)}/order`, order);
+export const deleteCover = (sid: string) => json<Series>("DELETE", `/api/series/${path(sid)}/cover`);
+export async function putCover(sid: string, file: File): Promise<Series> {
+  const { data } = await request<Series>("PUT", `/api/series/${path(sid)}/cover`, {
+    body: file,
+    headers: { "Content-Type": file.type },
+  });
+  return data;
+}
+
+export interface ProgressUpdate {
+  book: string;
+  unit: string;
+  page: number;
+  position: number;
+  finished?: boolean;
+}
+
+export const putProgress = (sid: string, p: ProgressUpdate) => json<Progress>("PUT", `/api/series/${path(sid)}/progress`, p);
+
+// sendProgress reports progress while the page is being hidden or closed,
+// when a normal fetch may be cancelled.
+export function sendProgress(sid: string, p: ProgressUpdate): void {
+  fetch(`/api/series/${path(sid)}/progress`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(p),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+export const setFinished = (sid: string, book: string, unit: string, finished: boolean) =>
+  json<Series>("PUT", `/api/series/${path(sid)}/finished`, { book, unit, finished });
+
+// ---- books ----
+
+export const createBook = (sid: string, name: string) => json<Series>("POST", `/api/series/${path(sid)}/books`, { name });
+export const renameBook = (sid: string, bid: string, name: string) =>
+  json<Series>("PATCH", `/api/series/${path(sid, "books", bid)}`, { name });
+export const deleteBook = (sid: string, bid: string) => json<Series>("DELETE", `/api/series/${path(sid, "books", bid)}`);
+
+// ---- units ----
+
+export interface UnitResult {
+  series: Series;
+  unit: string;
+}
+
+const unitBase = (kind: "novel" | "comic", sid: string, bid: string, uid: string) => `/api/${kind}/${path(sid, bid, uid)}`;
+
+export const moveUnit = (kind: "novel" | "comic", sid: string, bid: string, uid: string, title: string, book: string) =>
+  json<UnitResult>("PATCH", unitBase(kind, sid, bid, uid), { title, book });
+// deleteUnit deletes a unit; hide also hides the remote chapters it was
+// downloaded from.
+export const deleteUnit = (kind: "novel" | "comic", sid: string, bid: string, uid: string, hide = false) =>
+  json<Series>("DELETE", unitBase(kind, sid, bid, uid) + (hide ? "?hide=1" : ""));
+
+// ---- novels ----
+
+export async function getArticle(sid: string, bid: string, uid: string): Promise<Article> {
+  const { data, res } = await request<Omit<Article, "etag">>("GET", unitBase("novel", sid, bid, uid));
+  return { ...data, etag: res.headers.get("ETag") ?? "" };
+}
+
+export async function saveArticle(sid: string, bid: string, uid: string, markdown: string, etag: string): Promise<string> {
+  const { res } = await request<unknown>("PUT", unitBase("novel", sid, bid, uid), {
+    body: markdown,
+    headers: { "Content-Type": "text/markdown; charset=utf-8", "If-Match": etag },
+  });
+  return res.headers.get("ETag") ?? "";
+}
+
+export const createArticle = (sid: string, bid: string, title: string, markdown = "") =>
+  json<UnitResult>("POST", `/api/novel/${path(sid, bid)}`, { title, markdown });
+
+export async function importArticles(sid: string, bid: string, files: File[]): Promise<Series> {
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  return (await form<Series>("POST", `/api/novel/${path(sid, bid)}`, fd)).data;
+}
+
+export async function uploadAsset(sid: string, bid: string, file: File): Promise<string> {
+  const fd = new FormData();
+  fd.append("file", file);
+  return (await form<{ path: string }>("POST", `/api/novel/${path(sid, bid)}/asset`, fd)).data.path;
+}
+
+export function assetBase(sid: string, bid: string): string {
+  return `/api/novel/${path(sid, bid)}/asset/`;
+}
+
+// ---- comics ----
+
+export async function getChapter(sid: string, bid: string, uid: string): Promise<Chapter> {
+  const { data, res } = await request<Omit<Chapter, "etag">>("GET", unitBase("comic", sid, bid, uid));
+  return { ...data, etag: res.headers.get("ETag") ?? "" };
+}
+
+export function pageURL(sid: string, bid: string, uid: string, index: number, etag = ""): string {
+  const v = etag ? `?v=${encodeURIComponent(etag.replaceAll('"', ""))}` : "";
+  return `${unitBase("comic", sid, bid, uid)}/${index}${v}`;
+}
+
+export async function uploadCBZ(sid: string, bid: string, files: File[]): Promise<Series> {
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  return (await form<Series>("POST", `/api/comic/${path(sid, bid)}`, fd)).data;
+}
+
+export async function uploadImageChapter(sid: string, bid: string, title: string, files: File[]): Promise<UnitResult> {
+  const fd = new FormData();
+  fd.append("title", title);
+  for (const f of files) fd.append("files", f);
+  return (await form<UnitResult>("POST", `/api/comic/${path(sid, bid)}`, fd)).data;
+}
+
+export async function editPages(
+  sid: string,
+  bid: string,
+  uid: string,
+  etag: string,
+  plan: PlanItem[],
+  uploads: Map<string, File>,
+): Promise<Chapter> {
+  const fd = new FormData();
+  fd.append("plan", JSON.stringify(plan));
+  for (const [field, file] of uploads) fd.append(field, file);
+  const { data, res } = await form<Omit<Chapter, "etag">>("PUT", `${unitBase("comic", sid, bid, uid)}/pages`, fd, { "If-Match": etag });
+  return { ...data, etag: res.headers.get("ETag") ?? "" };
+}
+
+// ---- online sources (spec §8) ----
+
+export interface RemoteInfo {
+  id: string;
+  name: string;
+  type: string;
+  // the default automatic update of series put on the bookshelf from it
+  autoUpdate: boolean;
+}
+
+export interface Catalog {
+  id: string;
+  name: string;
+  lang: string;
+  nsfw: boolean;
+  latest: boolean;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+}
+
+export interface RemoteItem {
+  id: string;
+  type: Kind;
+  name: string;
+  authors: string[];
+  tags: string[];
+  status: Status;
+  inLibrary: boolean;
+  categories: string[];
+  local: string;
+}
+
+export interface RemoteChapter {
+  id: string;
+  // the book (volume) it belongs to; unit IDs are unique within a series
+  book: string;
+  title: string;
+  number?: number;
+  group?: string;
+  uploaded?: string;
+  finished: boolean;
+  downloaded: string;
+  // the bookshelf book the chapter goes into, and whether it is hidden there
+  localBook?: string;
+  hidden?: boolean;
+}
+
+export interface RemoteSeries {
+  source: RemoteInfo;
+  id: string;
+  type: Kind;
+  name: string;
+  authors: string[];
+  tags: string[];
+  status: Status;
+  summary: string;
+  url: string;
+  books: { id: string; title: string }[];
+  chapters: RemoteChapter[];
+  progress: Progress | null;
+  viewMode: ViewMode | "";
+  direction: Direction | "";
+  // the bookshelf series, and its book, that this series downloads into
+  local: string;
+  localBook: string;
+}
+
+export interface RecentItem {
+  id: string;
+  type: Kind;
+  name: string;
+  book: string;
+  unit: string;
+  unitTitle: string;
+  page: number;
+  updatedAt: string;
+  local: string;
+}
+
+export interface DownloadJob {
+  id: string;
+  source: string;
+  series: string;
+  local: string;
+  name: string;
+  state: "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
+  total: number;
+  done: number;
+  failed: number;
+  current: string;
+  error?: string;
+  auto?: boolean;
+  created: string;
+  // a waiting job retries its failed chapters at retryAt
+  attempts?: number;
+  retryAt?: string;
+}
+
+// The automatic update of a series downloaded from an online source (spec §8.5).
+export interface UpdateInfo {
+  book: string;
+  source: string;
+  id: string;
+  sourceName: string;
+  auto: boolean;
+  hours: number;
+  checked?: string;
+  tried?: string;
+  error?: string;
+  next?: string;
+}
+
+export type BrowseMode = "library" | "popular" | "latest" | "search";
+
+const rbase = (rid: string, sid: string) => `/api/remote/${path(rid)}/series/${path(sid)}`;
+
+export const listRemotes = () => json<RemoteInfo[]>("GET", "/api/remotes");
+export const remoteCatalogs = (rid: string) => json<{ catalogs: Catalog[]; categories: Category[] }>("GET", `/api/remote/${path(rid)}/catalogs`);
+export const remoteRecent = (rid: string) => json<RecentItem[]>("GET", `/api/remote/${path(rid)}/recent`);
+// remoteLinks maps the series of a source that are on the bookshelf to
+// their bookshelf series.
+export const remoteLinks = (rid: string) => json<Record<string, string>>("GET", `/api/remote/${path(rid)}/links`);
+
+export function remoteBrowse(
+  rid: string,
+  req: { mode: BrowseMode; catalog?: string; category?: string; q?: string; page?: number },
+): Promise<{ items: RemoteItem[]; hasMore: boolean }> {
+  const q = new URLSearchParams({ mode: req.mode, page: String(req.page ?? 1) });
+  if (req.catalog) q.set("catalog", req.catalog);
+  if (req.category) q.set("category", req.category);
+  if (req.q) q.set("q", req.q);
+  return json("GET", `/api/remote/${path(rid)}/browse?${q}`);
+}
+
+export const remoteSeries = (rid: string, sid: string, refresh = false) =>
+  json<RemoteSeries>("GET", rbase(rid, sid) + (refresh ? "?refresh=1" : ""));
+
+export const remoteCoverURL = (rid: string, sid: string) => `${rbase(rid, sid)}/cover`;
+
+export const remoteChapter = (rid: string, sid: string, uid: string) =>
+  json<Omit<Chapter, "etag">>("GET", `${rbase(rid, sid)}/chapter/${path(uid)}`).then((c) => ({ ...c, etag: "" }));
+
+export const remotePageURL = (rid: string, sid: string, uid: string, index: number) => `${rbase(rid, sid)}/chapter/${path(uid)}/${index}`;
+
+// remoteArticle is a unit of an online novel, with the book it is in.
+export const remoteArticle = (rid: string, sid: string, uid: string) =>
+  json<Omit<Article, "etag"> & { book: string }>("GET", `${rbase(rid, sid)}/article/${path(uid)}`).then((a) => ({ ...a, etag: "" }));
+
+// remoteAssetBase is where relative image paths of an online novel unit
+// resolve.
+export const remoteAssetBase = (rid: string, sid: string, bid: string, uid: string) => `${rbase(rid, sid)}/asset/${path(bid, uid)}/`;
+
+export const putRemoteProgress = (rid: string, sid: string, p: ProgressUpdate) => json<Progress>("PUT", `${rbase(rid, sid)}/progress`, p);
+
+export function sendRemoteProgress(rid: string, sid: string, p: ProgressUpdate): void {
+  fetch(`${rbase(rid, sid)}/progress`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(p),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+export const setRemoteFinished = (rid: string, sid: string, unit: string, finished: boolean) =>
+  json<Progress | null>("PUT", `${rbase(rid, sid)}/finished`, { unit, finished });
+
+export const setRemoteView = (rid: string, sid: string, viewMode: string, direction: string) =>
+  json<void>("PUT", `${rbase(rid, sid)}/view`, { viewMode, direction });
+
+// startDownload queues chapters of a remote series into the bookshelf books
+// linked to it: one job for each book (a novel volume gets its own).
+// folder names the bookshelf series when this first download creates it,
+// and auto tells whether it is updated automatically (by default as the
+// source says).
+export const startDownload = (rid: string, sid: string, chapters: string[], folder = "", auto?: boolean) =>
+  json<DownloadJob & { jobs: DownloadJob[] }>("POST", `${rbase(rid, sid)}/download`, { chapters, ...(folder ? { folder } : {}), ...(auto === undefined ? {} : { auto }) });
+
+// downloadAll puts a remote series on the bookshelf, when it is not there
+// yet, and queues every chapter not downloaded.
+export const downloadAll = (rid: string, sid: string, auto?: boolean) =>
+  json<DownloadJob & { jobs: DownloadJob[] }>("POST", `${rbase(rid, sid)}/download`, { chapters: [], all: true, ...(auto === undefined ? {} : { auto }) });
+
+// addRemote puts a remote series on the bookshelf as a new series named
+// folder, linked to it, without downloading anything. A novel gets a book
+// for each volume.
+export const addRemote = (rid: string, sid: string, folder: string, auto?: boolean) =>
+  json<Series>("POST", `${rbase(rid, sid)}/add`, { folder, ...(auto === undefined ? {} : { auto }) });
+
+// remoteLink is the text that identifies a remote series for linking a
+// bookshelf book to it: the address of its page here.
+export const remoteLink = (rid: string, sid: string) => `${location.origin}${location.pathname}#/remote/${path(rid)}/series/${path(sid)}`;
+
+// parseRemoteLink reads the text made by remoteLink, or null.
+export function parseRemoteLink(text: string): { rid: string; sid: string } | null {
+  const m = /#\/remote\/([^/?#\s]+)\/series\/([^/?#\s]+)/.exec(text.trim());
+  if (!m) return null;
+  try {
+    return { rid: decodeURIComponent(m[1]!), sid: decodeURIComponent(m[2]!) };
+  } catch {
+    return null;
+  }
+}
+
+const bpath = (sid: string, bid: string) => `/api/series/${path(sid)}/books/${path(bid)}`;
+export const getUpdates = (sid: string) => json<UpdateInfo[]>("GET", `/api/series/${path(sid)}/updates`);
+export const setAutoUpdate = (sid: string, bid: string, auto: boolean) => json<UpdateInfo>("PUT", `${bpath(sid, bid)}/update`, { auto });
+export const checkUpdate = (sid: string, bid: string) =>
+  json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", `${bpath(sid, bid)}/update`);
+export const unlinkBook = (sid: string, bid: string) => json<Series>("DELETE", `${bpath(sid, bid)}/origin`);
+// setHidden hides remote chapters from a linked book, or shows them again.
+export const setHidden = (sid: string, bid: string, chapters: string[], hidden: boolean) =>
+  json<Series>("PUT", `${bpath(sid, bid)}/hidden`, { chapters, hidden });
+
+// A remote chapter of a linked book (see getOnline).
+export interface OnlineChapter {
+  id: string;
+  title: string;
+  number?: number;
+  group?: string;
+  uploaded?: string;
+  // read online
+  finished: boolean;
+  // the unit of the book downloaded from it
+  local?: string;
+  hidden?: boolean;
+}
+
+export interface OnlineBook {
+  book: string;
+  chapters: OnlineChapter[];
+  error?: string;
+}
+
+// getOnline lists the remote chapters of the linked books of a series, in
+// the order of the source, from the list kept at the last fetch.
+export const getOnline = (sid: string) => json<OnlineBook[]>("GET", `/api/series/${path(sid)}/online`);
+export const checkAllUpdates = () => json<void>("POST", "/api/updates");
+
+// The series-wide link: new volumes of the online series become books.
+const fpath = (sid: string) => `/api/series/${path(sid)}/follow`;
+export const setFollowAuto = (sid: string, auto: boolean) => json<UpdateInfo>("PUT", fpath(sid), { auto });
+export const checkFollow = (sid: string) => json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", fpath(sid));
+export const unfollow = (sid: string) => json<Series>("DELETE", fpath(sid));
+
+export interface RelinkResult {
+  matched: number;
+  local: number;
+  chapters: number;
+  unmatched: string[];
+  missing: number;
+  series?: Series;
+  info?: UpdateInfo;
+}
+
+// relinkBook links a book of a bookshelf comic to a remote series (spec
+// §8.6); with dry set it only reports how the chapters would match.
+export const relinkBook = (sid: string, bid: string, source: string, id: string, dry = false) =>
+  json<RelinkResult>("POST", `${bpath(sid, bid)}/origin${dry ? "?dry=1" : ""}`, { source, id });
+
+export const listDownloads = () => json<DownloadJob[]>("GET", "/api/downloads");
+export const retryDownload = (id: string) => json<void>("POST", `/api/downloads/${path(id)}/retry`);
+export const cancelDownload = (id: string) => json<void>("DELETE", `/api/downloads/${path(id)}`);

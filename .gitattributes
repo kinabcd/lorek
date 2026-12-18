@@ -1,0 +1,2 @@
+# 第三方套件保持與 npm tarball 完全相同，不做換行轉換
+web/vendor/** -text
