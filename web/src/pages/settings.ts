@@ -198,6 +198,10 @@ export class LorekSettings extends LitElement {
                   <input class="input" type="url" placeholder="http://localhost:8191/v1" .value=${c.flaresolverr ?? ""}
                     @change=${(e: Event) => this.set((c) => (c.flaresolverr = (e.target as HTMLInputElement).value.trim()))} />
                 </div>
+                <div class="set-row">
+                  <div class="l">線上閱讀快取上限<small>線上看過的漫畫頁面與小說插圖暫存在資料目錄的 cache/（Lorek 未執行時可整個刪除），之後下載時直接使用，不再向來源重抓；7 天未使用或超過上限時從最久沒用的開始刪除；0 為不保留</small></div>
+                  <span class="row">${this.num(c.onlineCacheMB, (c, v) => (c.onlineCacheMB = Math.max(0, Math.round(v))), 1, "short")} MB</span>
+                </div>
               </div>
               <div class="card set-sec">
                 <h2>系統</h2>

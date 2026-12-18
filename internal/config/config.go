@@ -37,6 +37,10 @@ type Config struct {
 	// http://localhost:8191/v1, offered to every source plugin for sites
 	// behind a Cloudflare challenge; empty for none.
 	FlareSolverr string `json:"flaresolverr,omitempty"`
+	// OnlineCacheMB is how much the pages and illustrations read online
+	// may take, kept so that downloading them later does not fetch them
+	// again; 0 keeps none.
+	OnlineCacheMB int `json:"onlineCacheMB"`
 	// Shelf holds the bookshelf's defaults.
 	Shelf Shelf `json:"shelf"`
 }
@@ -129,6 +133,7 @@ func Default() Config {
 		},
 		Sources:         []Source{},
 		AutoUpdateHours: 6,
+		OnlineCacheMB:   1024,
 		Shelf:           Shelf{IncludeTags: []string{}, ExcludeTags: []string{}},
 	}
 }
@@ -192,6 +197,9 @@ func (c Config) Validate() error {
 	}
 	if c.AutoUpdateHours < 0 || c.AutoUpdateHours > 24*30 {
 		return errors.New("autoUpdateHours must be between 0 and 720")
+	}
+	if c.OnlineCacheMB < 0 {
+		return errors.New("onlineCacheMB must not be negative")
 	}
 	if c.MaxUploadMB <= 0 {
 		return errors.New("maxUploadMB must be positive")

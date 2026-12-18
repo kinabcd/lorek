@@ -152,6 +152,8 @@ export interface Config {
   autoUpdateHours: number;
   // FlareSolverr endpoint offered to every source plugin; absent when unset
   flaresolverr?: string;
+  // MB that pages and illustrations read online may take, kept for downloading them later; 0 = none
+  onlineCacheMB: number;
   // the bookshelf's default tag filters
   shelf: { includeTags: string[]; excludeTags: string[] };
   dataDir?: string;

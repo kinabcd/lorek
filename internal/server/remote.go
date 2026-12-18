@@ -544,6 +544,7 @@ func (s *Server) remoteChapter(w http.ResponseWriter, r *http.Request, rm *remot
 		remoteFail(w, err)
 		return
 	}
+	s.preparePages(s.readCacheDir(rm.cfg.ID, sid, uid), len(pages))
 	writeJSON(w, http.StatusOK, chapterResponse{p.title, "remote", toPages(pages), p.prev, p.next})
 }
 
@@ -570,15 +571,38 @@ func (s *Server) remoteArticle(w http.ResponseWriter, r *http.Request, rm *remot
 }
 
 // remoteAsset is a file referred to by the markdown of a unit, such as an
-// illustration, downloaded through the source.
+// illustration, downloaded through the source and kept for a download of
+// the unit.
 func (s *Server) remoteAsset(w http.ResponseWriter, r *http.Request, rm *remote) {
-	rc, ct, err := rm.src.Asset(r.Context(), r.PathValue("sid"), r.PathValue("bid"), r.PathValue("uid"), r.PathValue("path"))
+	sid, uid, path := r.PathValue("sid"), r.PathValue("uid"), r.PathValue("path")
+	dir := s.readCacheDir(rm.cfg.ID, sid, uid)
+	if dir != "" {
+		if kept, ext := s.cachedAsset(dir, path); ext == goneExt {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		} else if kept != "" && serveKept(w, r, kept) {
+			return
+		}
+	}
+	rc, ct, err := rm.src.Asset(r.Context(), sid, r.PathValue("bid"), uid, path)
 	if err != nil {
 		remoteFail(w, err)
 		return
 	}
 	defer rc.Close()
-	proxyImage(w, rc, ct)
+	if dir == "" {
+		proxyImage(w, rc, ct)
+		return
+	}
+	data, body, ok, err := readKept(rc, maxImage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if ok {
+		s.keepAsset(dir, path, ct, data)
+	}
+	proxyImage(w, body, ct)
 }
 
 func toPages(in []source.Page) []library.Page {
@@ -596,6 +620,12 @@ func (s *Server) remotePage(w http.ResponseWriter, r *http.Request, rm *remote) 
 		return
 	}
 	sid, uid := r.PathValue("sid"), r.PathValue("uid")
+	dir := s.readCacheDir(rm.cfg.ID, sid, uid)
+	if dir != "" {
+		if kept := s.cachedPage(dir, index); kept != "" && serveKept(w, r, kept) {
+			return
+		}
+	}
 	_, p, err := s.locate(r, rm, sid, uid)
 	if err != nil {
 		remoteFail(w, err)
@@ -607,7 +637,19 @@ func (s *Server) remotePage(w http.ResponseWriter, r *http.Request, rm *remote) 
 		return
 	}
 	defer rc.Close()
-	proxyImage(w, rc, ct)
+	if dir == "" {
+		proxyImage(w, rc, ct)
+		return
+	}
+	data, body, ok, err := readKept(rc, maxPage)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if ok {
+		s.keepPage(dir, index, ct, data)
+	}
+	proxyImage(w, body, ct)
 }
 
 func (s *Server) remoteProgress(w http.ResponseWriter, r *http.Request, rm *remote) {

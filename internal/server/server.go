@@ -31,6 +31,7 @@ type Server struct {
 	rem    remotes
 	hosts  map[string]*pluginhost.Host // source plugins by type
 	dl     downloads
+	cache  cacheState
 	upd    updater
 	hub    hub
 	cancel context.CancelFunc

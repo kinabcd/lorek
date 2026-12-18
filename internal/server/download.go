@@ -98,7 +98,7 @@ func (s *Server) startWorker(ctx context.Context) {
 	s.dl.ctx = ctx
 	s.dl.queue = make(chan *Job, 256)
 	s.loadJobs()
-	s.cleanTmp()
+	s.cleanCache()
 	s.dl.wg.Add(1)
 	go func() {
 		defer s.dl.wg.Done()
@@ -175,7 +175,7 @@ func (s *Server) cancelDownload(w http.ResponseWriter, r *http.Request) {
 	state, chapters := j.State, j.chapters
 	s.dl.mu.Unlock()
 	if state == "cancelled" {
-		s.dropPartial(j.Source, chapters)
+		s.dropPartial(j.Source, j.Series, chapters)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -751,17 +751,17 @@ func (s *Server) runJob(j *Job) {
 	})
 	// Pages saved for chapters that may be fetched again stay, also when
 	// the server is closing, so downloading them later resumes.
-	s.dropPartial(j.Source, given)
+	s.dropPartial(j.Source, j.Series, given)
 	if j.ctx.Err() != nil && !closing() {
 		s.dl.mu.Lock()
 		left := j.chapters
 		s.dl.mu.Unlock()
-		s.dropPartial(j.Source, left)
+		s.dropPartial(j.Source, j.Series, left)
 	}
 	if !waiting {
 		j.cancel()
 	}
-	s.cleanTmp()
+	s.cleanCache()
 }
 
 var pageExts = map[string]string{
@@ -772,10 +772,13 @@ var pageExts = map[string]string{
 	"image/avif": "avif",
 }
 
-// Pages of a chapter being downloaded, and the images of a novel chapter,
-// are kept one file each under <data>/online/.tmp/<source>/<chapter>/, so a
-// retry fetches only those still missing. The directory goes away once the chapter is on the
-// bookshelf, when its job is cancelled, or after partialTTL untouched.
+// Pages of a chapter being downloaded or read online, and the images of a
+// novel chapter, are kept one file each under
+// <data>/cache/online/<source>/<series>/<chapter>/, so a retry, or a
+// download after reading, fetches only those still missing. The directory
+// goes away once the chapter is on the bookshelf, when its job is
+// cancelled, after partialTTL untouched, or, oldest first, when they take
+// more than the onlineCacheMB setting (pagecache.go).
 const partialTTL = 7 * 24 * time.Hour
 
 // partialManifest records the page count the files were named for; the
@@ -786,17 +789,41 @@ type partialManifest struct {
 
 var pageFile = regexp.MustCompile(`^(\d+)\.([a-z]+)$`)
 
-func (s *Server) tmpDir() string {
-	return filepath.Join(s.dataDir, "online", ".tmp")
+// cacheRoot holds what can be fetched again: the chapter directories under
+// online/, and cbz files being packed. Users may delete it any time Lorek
+// is not running.
+func (s *Server) cacheRoot() string {
+	return filepath.Join(s.dataDir, "cache")
 }
 
-// partialDir is the page directory of a chapter, or "" when its IDs are not
-// usable as file names.
-func (s *Server) partialDir(rid, uid string) string {
-	if !stateName.MatchString(uid) {
+// onlineCache holds the chapter directories, by source and series.
+func (s *Server) onlineCache() string {
+	return filepath.Join(s.cacheRoot(), "online")
+}
+
+// chapterDir is the page directory of chapter uid of series sid, or ""
+// when their IDs are not usable as file names.
+func (s *Server) chapterDir(rid, sid, uid string) string {
+	if !stateName.MatchString(sid) || !stateName.MatchString(uid) {
 		return ""
 	}
-	return filepath.Join(s.tmpDir(), rid, uid)
+	return filepath.Join(s.onlineCache(), rid, sid, uid)
+}
+
+// pageBase names page i (from 0) of a chapter of n pages, before its
+// extension.
+func pageBase(i, n int) string {
+	return fmt.Sprintf("%0*d", max(3, len(strconv.Itoa(n))), i+1)
+}
+
+// imageExt is the extension of an image of content type ct, from its bytes
+// when ct is not one; "" when it is not an image.
+func imageExt(ct string, data []byte) string {
+	ct, _, _ = strings.Cut(ct, ";")
+	if ext := pageExts[strings.TrimSpace(strings.ToLower(ct))]; ext != "" {
+		return ext
+	}
+	return sniffExt(data)
 }
 
 // downloadChapter fetches the missing pages of one chapter, then packs them
@@ -813,19 +840,24 @@ func (s *Server) downloadChapter(j *Job, index, count int, u source.Unit) error 
 	if len(pages) == 0 {
 		return errors.New("no pages")
 	}
-	dir := s.partialDir(j.Source, u.ID)
+	dir := s.chapterDir(j.Source, j.Series, u.ID)
 	if dir == "" {
 		return fmt.Errorf("unusable chapter ID %q", u.ID)
 	}
+	unlock := s.lockDir(dir)
 	have, err := openPartial(dir, len(pages))
+	unlock()
 	if err != nil {
 		return err
 	}
-	width := max(3, len(strconv.Itoa(len(pages))))
 	last := time.Now()
 	for i := range pages {
 		if have[i] == "" {
-			name, err := s.savePage(ctx, j, u.ID, i, width, dir)
+			// The page may have been read online since.
+			have[i], _ = findFile(dir, pageBase(i, len(pages)))
+		}
+		if have[i] == "" {
+			name, err := s.savePage(ctx, j, u.ID, i, len(pages), dir)
 			if err != nil {
 				return fmt.Errorf("page %d: %w", i+1, err)
 			}
@@ -841,7 +873,7 @@ func (s *Server) downloadChapter(j *Job, index, count int, u source.Unit) error 
 	if err := s.packChapter(j, u, dir, have); err != nil {
 		return err
 	}
-	os.RemoveAll(dir)
+	s.removeDir(dir)
 	return nil
 }
 
@@ -870,7 +902,7 @@ func (s *Server) downloadArticle(j *Job, u source.Unit) error {
 	if err != nil {
 		return err
 	}
-	dir := s.partialDir(j.Source, u.ID)
+	dir := s.chapterDir(j.Source, j.Series, u.ID)
 	saved, err := openAssets(dir)
 	if err != nil {
 		return err
@@ -906,11 +938,7 @@ func (s *Server) downloadArticle(j *Job, u source.Unit) error {
 		if err != nil {
 			return fmt.Errorf("image %s: %w", ref, err)
 		}
-		ct, _, _ = strings.Cut(ct, ";")
-		ext := pageExts[strings.TrimSpace(strings.ToLower(ct))]
-		if ext == "" {
-			ext = sniffExt(data)
-		}
+		ext := imageExt(ct, data)
 		if ext == "" {
 			missing = append(missing, ref)
 			saveAsset(dir, key, goneExt, nil)
@@ -941,7 +969,7 @@ func (s *Server) downloadArticle(j *Job, u source.Unit) error {
 		return err
 	}
 	if dir != "" {
-		os.RemoveAll(dir)
+		s.removeDir(dir)
 	}
 	return nil
 }
@@ -982,7 +1010,12 @@ func saveAsset(dir, key, ext string, data []byte) error {
 	if dir == "" {
 		return nil
 	}
-	return fsutil.WriteFile(filepath.Join(dir, key+"."+ext), 0o644, func(w io.Writer) error {
+	return writeBytes(filepath.Join(dir, key+"."+ext), data)
+}
+
+// writeBytes writes data to path atomically.
+func writeBytes(path string, data []byte) error {
+	return fsutil.WriteFile(path, 0o644, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
 	})
@@ -1089,7 +1122,10 @@ func openPartial(dir string, n int) ([]string, error) {
 // packChapter writes the pages in dir into a cbz in a temporary file, then
 // adds it to the bookshelf.
 func (s *Server) packChapter(j *Job, u source.Unit, dir string, pages []string) error {
-	f, err := os.CreateTemp(s.tmpDir(), "chapter-*.cbz")
+	if err := os.MkdirAll(s.cacheRoot(), 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(s.cacheRoot(), "chapter-*.cbz")
 	if err != nil {
 		return err
 	}
@@ -1132,9 +1168,12 @@ func (s *Server) packChapter(j *Job, u source.Unit, dir string, pages []string) 
 // pageRetryWait is the wait before retrying a page, times the attempt.
 var pageRetryWait = 2 * time.Second
 
-// savePage stores one page in dir and returns its file name, retrying a few
-// times since sites are flaky.
-func (s *Server) savePage(ctx context.Context, j *Job, uid string, i, width int, dir string) (string, error) {
+// maxPage is the largest page of a comic.
+const maxPage = 256 << 20
+
+// savePage stores page i of n in dir and returns its file name, retrying a
+// few times since sites are flaky.
+func (s *Server) savePage(ctx context.Context, j *Job, uid string, i, n int, dir string) (string, error) {
 	var err error
 	for attempt := range 3 {
 		if attempt > 0 {
@@ -1151,68 +1190,29 @@ func (s *Server) savePage(ctx context.Context, j *Job, uid string, i, width int,
 			continue
 		}
 		var data []byte
-		data, err = io.ReadAll(io.LimitReader(rc, 256<<20))
+		data, err = io.ReadAll(io.LimitReader(rc, maxPage))
 		rc.Close()
 		if err != nil {
 			continue
 		}
-		ext, ok := pageExts[ct]
-		if !ok {
-			ext = sniffExt(data)
-		}
+		ext := imageExt(ct, data)
 		if ext == "" {
 			return "", fmt.Errorf("not an image (%s)", ct)
 		}
-		name := fmt.Sprintf("%0*d.%s", width, i+1, ext)
-		return name, fsutil.WriteFile(filepath.Join(dir, name), 0o644, func(w io.Writer) error {
-			_, err := w.Write(data)
-			return err
-		})
+		name := pageBase(i, n) + "." + ext
+		defer s.lockDir(dir)()
+		return name, writeBytes(filepath.Join(dir, name), data)
 	}
 	return "", err
 }
 
-// dropPartial removes the saved pages of chapters that will not be
-// downloaded after all.
-func (s *Server) dropPartial(rid string, chapters []source.Unit) {
+// dropPartial removes the saved pages of chapters of series sid that will
+// not be downloaded after all.
+func (s *Server) dropPartial(rid, sid string, chapters []source.Unit) {
 	for _, u := range chapters {
-		if dir := s.partialDir(rid, u.ID); dir != "" {
-			os.RemoveAll(dir)
+		if dir := s.chapterDir(rid, sid, u.ID); dir != "" {
+			s.removeDir(dir)
 		}
-	}
-}
-
-// cleanTmp removes temporary cbz files and page directories left behind
-// for longer than partialTTL, except those of jobs still in the queue.
-func (s *Server) cleanTmp() {
-	keep := map[string]bool{}
-	s.dl.mu.Lock()
-	for _, j := range s.dl.jobs {
-		if j.State == "queued" || j.State == "running" || j.State == "waiting" {
-			for _, u := range j.chapters {
-				keep[s.partialDir(j.Source, u.ID)] = true
-			}
-		}
-	}
-	s.dl.mu.Unlock()
-	root := s.tmpDir()
-	sources, _ := os.ReadDir(root)
-	for _, src := range sources {
-		p := filepath.Join(root, src.Name())
-		if !src.IsDir() {
-			if info, err := src.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
-				os.Remove(p)
-			}
-			continue
-		}
-		chapters, _ := os.ReadDir(p)
-		for _, c := range chapters {
-			cp := filepath.Join(p, c.Name())
-			if info, err := c.Info(); err == nil && !keep[cp] && time.Since(info.ModTime()) > partialTTL {
-				os.RemoveAll(cp)
-			}
-		}
-		os.Remove(p) // only when empty
 	}
 }
 

@@ -321,7 +321,7 @@ func TestRemoteNovelDownloadResume(t *testing.T) {
 		t.Fatalf("download: %d", resp.StatusCode)
 	}
 	jobState(t, e, dl.ID, func(j Job) bool { return j.State == "waiting" })
-	partial := filepath.Join(e.data, "online", ".tmp", "nv", "101")
+	partial := filepath.Join(e.data, "cache", "online", "nv", "n1", "101")
 	for ref, ext := range map[string]string{"img/a.png": "png", "img/b.png": "png", "img/gone.png": goneExt} {
 		if _, err := os.Stat(filepath.Join(partial, assetKey(ref)+"."+ext)); err != nil {
 			t.Fatalf("%s not kept: %v", ref, err)

@@ -170,7 +170,7 @@ func TestDownloadRetry(t *testing.T) {
 	if !holding(e, job.ID) {
 		t.Fatal("the source of a waiting job is not held open")
 	}
-	partial := filepath.Join(e.data, "online", ".tmp", "home", "12")
+	partial := filepath.Join(e.data, "cache", "online", "home", "7", "12")
 	if _, err := os.Stat(filepath.Join(partial, "001.png")); err != nil {
 		t.Fatalf("first page not kept: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestDownloadRetry(t *testing.T) {
 	if holding(e, job.ID) {
 		t.Fatal("the source of a cancelled job is still held")
 	}
-	if _, err := os.Stat(filepath.Join(e.data, "online", ".tmp", "home", "13")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(e.data, "cache", "online", "home", "7", "13")); !os.IsNotExist(err) {
 		t.Fatalf("pages left after cancelling: %v", err)
 	}
 	if resp := e.json("POST", "/api/downloads/"+job.ID+"/retry", nil, nil); resp.StatusCode != 409 {
@@ -251,27 +251,51 @@ func hits(key string) int {
 
 func TestCleanTmp(t *testing.T) {
 	e := newEnv(t)
-	root := e.s.tmpDir()
+	root := e.s.cacheRoot()
 	old := time.Now().Add(-partialTTL - time.Hour)
-	mk := func(rel string, at time.Time) string {
+	mk := func(rel string, size int, at time.Time) string {
 		p := filepath.Join(root, rel)
 		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte("x"), 0o644)
+		os.WriteFile(p, make([]byte, size), 0o644)
 		os.Chtimes(p, at, at)
 		os.Chtimes(filepath.Dir(p), at, at)
 		return p
 	}
-	stale := mk("home/1/001.png", old)
-	fresh := mk("home/2/001.png", time.Now())
-	cbz := mk("chapter-1.cbz", old)
-	e.s.cleanTmp()
-	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+	gone := func(p string) bool {
+		_, err := os.Stat(p)
+		return os.IsNotExist(err)
+	}
+	stale := mk("online/home/7/1/001.png", 1, old)
+	fresh := mk("online/home/7/2/001.png", 1, time.Now())
+	cbz := mk("chapter-1.cbz", 1, old)
+	e.s.cleanCache()
+	if !gone(filepath.Dir(stale)) {
 		t.Fatal("stale pages kept")
 	}
-	if _, err := os.Stat(fresh); err != nil {
+	if gone(fresh) {
 		t.Fatal("recent pages removed")
 	}
-	if _, err := os.Stat(cbz); !os.IsNotExist(err) {
+	if !gone(cbz) {
 		t.Fatal("old temporary cbz kept")
+	}
+
+	// Over the limit, the least recently used go first.
+	limit := func(mb int) {
+		e.s.cfgMu.Lock()
+		e.s.cfg.OnlineCacheMB = mb
+		e.s.cfgMu.Unlock()
+	}
+	limit(1)
+	a := mk("online/home/7/a/001.png", 400<<10, time.Now().Add(-3*time.Hour))
+	b := mk("online/home/8/b/001.png", 400<<10, time.Now().Add(-2*time.Hour))
+	c := mk("online/home/7/c/001.png", 400<<10, time.Now().Add(-time.Hour))
+	e.s.cleanCache()
+	if !gone(filepath.Dir(a)) || gone(b) || gone(c) || gone(fresh) {
+		t.Fatalf("after trimming: a %v b %v c %v", gone(a), gone(b), gone(c))
+	}
+	limit(0)
+	e.s.cleanCache()
+	if gone(b) || gone(c) {
+		t.Fatal("no limit removed pages")
 	}
 }
