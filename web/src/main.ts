@@ -1,5 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import { loadConfig } from "./config.ts";
 import { currentRoute, savedScroll, saveScroll, trackHistory, type Route } from "./router.ts";
 import "./pages/comic-reader.ts";
 import "./pages/explore.ts";
@@ -66,6 +67,9 @@ export class LorekApp extends LitElement {
     // after the browser would, which then finds them too short and stays at
     // the top.
     history.scrollRestoration = "manual";
+    // Brings the theme up to date with the settings, which another device
+    // may have changed; pages that need the settings show their own errors.
+    loadConfig().catch(() => {});
     const seen = trackHistory();
     const y = seen ? savedScroll() : undefined;
     if (y !== undefined && !ownsScroll(this.route)) this.restoreScroll(y);

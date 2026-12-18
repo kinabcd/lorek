@@ -76,18 +76,6 @@ export const novelStyles = css`
   }
 `;
 
-const themes: Record<string, string> = {
-  light: "--c-bg:#fafaf9;--c-surface:#ffffff;--c-text:#1f2328;--c-text-soft:#374151;--c-muted:#6b7280;--c-faint:#9ca3af;--c-border:#e3e6ea;--c-border-strong:#d1d5db;--c-divider:#e8eaee;--c-raised:#f3f4f6;--c-hover:#eef0f3;--c-link:#1d4ed8;--c-accent:#2563eb;--c-on-accent:#fff;--c-input:#fff;color-scheme:light;",
-  dark: "--c-bg:#0e1014;--c-surface:#16191f;--c-text:#d6d9de;--c-text-soft:#c9ced6;--c-muted:#9aa3ae;--c-faint:#6b7480;--c-border:#262b33;--c-border-strong:#333a44;--c-divider:#222730;--c-raised:#1b1f26;--c-hover:#222730;--c-link:#93c5fd;--c-accent:#60a5fa;--c-on-accent:#0b1220;--c-input:#0e1014;color-scheme:dark;",
-  sepia: "--c-bg:#f4ecd8;--c-surface:#efe4c9;--c-text:#5b4636;--c-text-soft:#6b5444;--c-muted:#8a7358;--c-faint:#a8916f;--c-border:#e0d2b0;--c-border-strong:#cdbb93;--c-divider:#e3d6b6;--c-raised:#ebdfc2;--c-hover:#e6d7b6;--c-link:#8a4b14;--c-accent:#a0561c;--c-on-accent:#fff;--c-input:#f8f1e0;color-scheme:light;",
-};
-
-// themeStyle returns inline CSS variables for a reader theme ("auto" keeps
-// the page colours).
-export function themeStyle(name: string): string {
-  return themes[name] ?? "";
-}
-
 @customElement("lorek-novel-reader")
 export class LorekNovelReader extends LitElement {
   // remote is the online source ID when reading from one; the book then
@@ -268,7 +256,7 @@ export class LorekNovelReader extends LitElement {
     window.addEventListener("pagehide", this.onHide);
     loadConfig().then(
       (c) => (this.settings = novelSettings(c)),
-      () => (this.settings = { fontSize: 18, lineHeight: 1.8, maxWidth: 42, theme: "auto" }),
+      () => (this.settings = { fontSize: 18, lineHeight: 1.8, maxWidth: 42 }),
     );
   }
 
@@ -314,9 +302,6 @@ export class LorekNovelReader extends LitElement {
   }
 
   override updated(): void {
-    // The theme colours apply to the whole reader, including its background.
-    const style = this.settings ? themeStyle(this.settings.theme) : "";
-    if (this.getAttribute("style") !== style) this.setAttribute("style", style);
     if (this.article && this.settings && !this.restored) {
       this.restored = true;
       const p = this.series?.progress;
@@ -476,17 +461,12 @@ export class LorekNovelReader extends LitElement {
         <button class="btn sm icon" @click=${dec}>${a}</button><span class="v">${value}</span><button class="btn sm icon" @click=${inc}>${b}</button>
       </span></div>`;
     const round = (n: number) => Math.round(n * 10) / 10;
-    const themesList: [NovelSettings["theme"], string][] = [["auto", "自動"], ["light", "亮"], ["dark", "暗"], ["sepia", "米"]];
     return html`<div class="backdrop" @click=${() => (this.panel = false)}></div>
       <div class="card reader-settings">
         <div class="sheet-handle m-only"></div>
         ${step("字級", String(s.fontSize), () => this.change({ fontSize: Math.max(12, s.fontSize - 1) }), () => this.change({ fontSize: Math.min(40, s.fontSize + 1) }), "A−", "A＋")}
         ${step("行高", s.lineHeight.toFixed(1), () => this.change({ lineHeight: Math.max(1, round(s.lineHeight - 0.1)) }), () => this.change({ lineHeight: Math.min(3, round(s.lineHeight + 0.1)) }))}
         ${step("寬度", `${s.maxWidth}em`, () => this.change({ maxWidth: Math.max(20, s.maxWidth - 2) }), () => this.change({ maxWidth: Math.min(80, s.maxWidth + 2) }))}
-        <div class="r">
-          <span>主題</span>
-          <div class="seg">${themesList.map(([v, l]) => html`<button class=${s.theme === v ? "on" : ""} @click=${() => this.change({ theme: v })}>${l}</button>`)}</div>
-        </div>
         <button class="btn sm" @click=${this.saveDefault}>存為預設</button>
       </div>`;
   }

@@ -22,8 +22,11 @@ type Config struct {
 	Version     int    `json:"version"`
 	Listen      string `json:"listen"`
 	MaxUploadMB int    `json:"maxUploadMB"`
-	Novel       Novel  `json:"novel"`
-	Comic       Comic  `json:"comic"`
+	// Theme is the colours of the whole site: auto (as the system), light,
+	// dark or sepia.
+	Theme string `json:"theme"`
+	Novel Novel  `json:"novel"`
+	Comic Comic  `json:"comic"`
 	// SourceTypes are the source plugins, by type ID. Only this file sets
 	// them: the HTTP API neither returns nor changes them, since they name
 	// programs to run.
@@ -100,7 +103,6 @@ type Novel struct {
 	FontSize   float64 `json:"fontSize"`
 	LineHeight float64 `json:"lineHeight"`
 	MaxWidth   float64 `json:"maxWidth"`
-	Theme      string  `json:"theme"`
 }
 
 type Comic struct {
@@ -117,11 +119,11 @@ func Default() Config {
 		Version:     Version,
 		Listen:      "127.0.0.1:8080",
 		MaxUploadMB: 1024,
+		Theme:       "auto",
 		Novel: Novel{
 			FontSize:   18,
 			LineHeight: 1.8,
 			MaxWidth:   42,
-			Theme:      "auto",
 		},
 		Comic: Comic{
 			DefaultViewMode:   "single",
@@ -154,6 +156,16 @@ func Load(path string) (Config, error) {
 	}
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Default(), fmt.Errorf("parse %s: %w", path, err)
+	}
+	// The theme was once a setting of the novel reader only.
+	var legacy struct {
+		Theme *string `json:"theme"`
+		Novel struct {
+			Theme string `json:"theme"`
+		} `json:"novel"`
+	}
+	if json.Unmarshal(data, &legacy) == nil && legacy.Theme == nil && legacy.Novel.Theme != "" {
+		c.Theme = legacy.Novel.Theme
 	}
 	if c.Sources == nil {
 		c.Sources = []Source{}
@@ -207,10 +219,10 @@ func (c Config) Validate() error {
 	if c.Novel.FontSize <= 0 || c.Novel.LineHeight <= 0 || c.Novel.MaxWidth <= 0 {
 		return errors.New("novel sizes must be positive")
 	}
-	switch c.Novel.Theme {
+	switch c.Theme {
 	case "auto", "light", "dark", "sepia":
 	default:
-		return fmt.Errorf("unknown novel.theme %q", c.Novel.Theme)
+		return fmt.Errorf("unknown theme %q", c.Theme)
 	}
 	switch c.Comic.DefaultViewMode {
 	case "single", "webtoon":

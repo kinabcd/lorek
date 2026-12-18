@@ -380,7 +380,7 @@ func TestConfigAPI(t *testing.T) {
 	if saved, err := config.Load(filepath.Join(e.data, "config.json")); err != nil || saved.Novel.FontSize != 20 {
 		t.Fatalf("saved %+v %v", saved, err)
 	}
-	c.Novel.Theme = "neon"
+	c.Theme = "neon"
 	if r := e.json("PUT", "/api/config", c, nil); r.StatusCode != 400 {
 		t.Fatalf("invalid %d", r.StatusCode)
 	}

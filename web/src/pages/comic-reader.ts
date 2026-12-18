@@ -55,16 +55,9 @@ export class LorekComicReader extends LitElement {
     css`
       :host {
         display: block;
-        background: #000;
-        color: #e6e8eb;
+        background: var(--c-bg);
+        color: var(--c-text);
         min-height: 100dvh;
-        --c-raised: #1b1f26;
-        --c-border-strong: #333a44;
-        --c-hover: #222730;
-        --c-text: #e6e8eb;
-        --c-muted: #9aa3ae;
-        --c-faint: #6b7280;
-        --c-surface: #16191f;
       }
       .stage {
         position: fixed;
@@ -90,7 +83,7 @@ export class LorekComicReader extends LitElement {
         position: fixed;
         left: 0;
         right: 0;
-        background: rgba(15, 17, 21, 0.92);
+        background: color-mix(in srgb, var(--c-surface) 92%, transparent);
         display: flex;
         align-items: center;
         gap: 10px;
@@ -123,7 +116,7 @@ export class LorekComicReader extends LitElement {
       }
       .overlay-top .t small {
         display: block;
-        color: #9aa3ae;
+        color: var(--c-muted);
         font-size: 11px;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -145,7 +138,7 @@ export class LorekComicReader extends LitElement {
         margin-top: 6px;
       }
       .ob-row .count {
-        color: #9aa3ae;
+        color: var(--c-muted);
         font-size: 12px;
       }
       .webtoon {
@@ -156,7 +149,7 @@ export class LorekComicReader extends LitElement {
       .wt {
         display: block;
         position: relative;
-        background: #111;
+        background: var(--c-raised);
       }
       .wt img {
         display: block;
@@ -170,14 +163,14 @@ export class LorekComicReader extends LitElement {
         display: grid;
         gap: 12px;
         justify-items: center;
-        color: #9aa3ae;
+        color: var(--c-muted);
       }
       .msg {
         position: fixed;
         inset: 0;
         display: grid;
         place-items: center;
-        color: #9aa3ae;
+        color: var(--c-muted);
         text-align: center;
         padding: 20px;
       }

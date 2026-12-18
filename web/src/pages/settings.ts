@@ -2,14 +2,22 @@ import { css, html, LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { Config, CountItem } from "../api.ts";
-import { setConfig } from "../config.ts";
+import { saveTheme, setConfig } from "../config.ts";
 import { href } from "../router.ts";
 import { theme } from "../styles.ts";
+import { currentTheme, type Theme } from "../theme.ts";
 import { showError, toast } from "../toast.ts";
 import "../components/nav.ts";
 import "../components/tags-input.ts";
 
 // The settings page (spec §3.1, §5.2).
+const themes: [Theme, string][] = [
+  ["auto", "自動"],
+  ["light", "亮"],
+  ["dark", "暗"],
+  ["sepia", "米"],
+];
+
 @customElement("lorek-settings")
 export class LorekSettings extends LitElement {
   @state() accessor cfg: Config | null = null;
@@ -72,12 +80,24 @@ export class LorekSettings extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     document.title = "設定 - Lorek";
+    window.addEventListener("lorek-theme", this.onTheme);
     api.getConfig().then(
       (c) => (this.cfg = c),
       (e) => (this.error = e instanceof Error ? e.message : String(e)),
     );
     api.listTags().then((t) => (this.tagList = t), () => {});
   }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener("lorek-theme", this.onTheme);
+    super.disconnectedCallback();
+  }
+
+  // Keeps the theme shown in step with the site's, which loading the
+  // settings may change.
+  private onTheme = () => {
+    if (this.cfg) this.set((c) => (c.theme = currentTheme()));
+  };
 
   private set(fn: (c: Config) => void) {
     const c = structuredClone(this.cfg!);
@@ -92,6 +112,15 @@ export class LorekSettings extends LitElement {
 
   private seg<T extends string>(value: T, opts: [T, string][], set: (c: Config, v: T) => void) {
     return html`<div class="seg">${opts.map(([v, l]) => html`<button class=${value === v ? "on" : ""} @click=${() => this.set((c) => set(c, v))}>${l}</button>`)}</div>`;
+  }
+
+  private async setTheme(t: Theme) {
+    try {
+      await saveTheme(t);
+      this.set((c) => (c.theme = t));
+    } catch (e) {
+      showError(e);
+    }
   }
 
   private async save() {
@@ -140,6 +169,13 @@ export class LorekSettings extends LitElement {
         ${!c
           ? html`<div class="spinner">載入中…</div>`
           : html`<div class="card set-sec">
+                <h2>外觀</h2>
+                <div class="set-row">
+                  <div class="l">主題<small>整個網站的配色，點選後立即套用並儲存</small></div>
+                  <div class="seg">${themes.map(([v, l]) => html`<button class=${c.theme === v ? "on" : ""} @click=${() => this.setTheme(v)}>${l}</button>`)}</div>
+                </div>
+              </div>
+              <div class="card set-sec">
                 <h2>書架</h2>
                 <div class="set-row">
                   <div class="l">預設顯示標籤<small>只顯示同時含有這些標籤的系列</small></div>
@@ -157,10 +193,6 @@ export class LorekSettings extends LitElement {
                 <div class="set-row"><div class="l">字級<small>px</small></div>${this.num(c.novel.fontSize, (c, v) => (c.novel.fontSize = v))}</div>
                 <div class="set-row"><div class="l">行高</div>${this.num(c.novel.lineHeight, (c, v) => (c.novel.lineHeight = v), 0.1)}</div>
                 <div class="set-row"><div class="l">內文最大寬度<small>em</small></div>${this.num(c.novel.maxWidth, (c, v) => (c.novel.maxWidth = v))}</div>
-                <div class="set-row">
-                  <div class="l">主題<small>每台裝置在閱讀器內的調整會優先使用</small></div>
-                  ${this.seg(c.novel.theme, [["auto", "自動"], ["light", "亮"], ["dark", "暗"], ["sepia", "米"]], (c, v) => (c.novel.theme = v))}
-                </div>
               </div>
               <div class="card set-sec">
                 <h2>漫畫閱讀器</h2>

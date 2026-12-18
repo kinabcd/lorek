@@ -61,7 +61,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 	c := Default()
 	c.Listen = ":9000"
-	c.Novel.Theme = "sepia"
+	c.Theme = "sepia"
 	if err := Save(path, c); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestSaveRoundTrip(t *testing.T) {
 		t.Fatalf("leftover files: %v, %v", entries, err)
 	}
 	bad := c
-	bad.Novel.Theme = "neon"
+	bad.Theme = "neon"
 	if err := Save(path, bad); err == nil {
 		t.Fatal("expected validation error")
 	}
@@ -118,5 +118,18 @@ func TestSources(t *testing.T) {
 		if c.Validate() == nil {
 			t.Errorf("%+v: want error", typ)
 		}
+	}
+}
+
+func TestLegacyNovelTheme(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(path, []byte(`{"version":1,"novel":{"fontSize":20,"theme":"dark"}}`), 0o644)
+	c, err := Load(path)
+	if err != nil || c.Theme != "dark" || c.Novel.FontSize != 20 {
+		t.Fatalf("got %+v, %v", c, err)
+	}
+	os.WriteFile(path, []byte(`{"version":1,"theme":"light","novel":{"theme":"dark"}}`), 0o644)
+	if c, err := Load(path); err != nil || c.Theme != "light" {
+		t.Fatalf("top-level theme not kept: %+v, %v", c, err)
 	}
 }

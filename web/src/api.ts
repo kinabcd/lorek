@@ -138,7 +138,9 @@ export interface Config {
   version: number;
   listen: string;
   maxUploadMB: number;
-  novel: { fontSize: number; lineHeight: number; maxWidth: number; theme: "auto" | "light" | "dark" | "sepia" };
+  // colours of the whole site; auto follows the system
+  theme: "auto" | "light" | "dark" | "sepia";
+  novel: { fontSize: number; lineHeight: number; maxWidth: number };
   comic: {
     defaultViewMode: ViewMode;
     defaultDirection: Direction;
