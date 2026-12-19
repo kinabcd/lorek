@@ -559,7 +559,7 @@ export class LorekSeriesPage extends LitElement {
     const o = b.origin!;
     const u = this.upds[b.id];
     if (u && !u.sourceName) {
-      return html`<span class="link-src muted" title=${b.type === "comic" ? "上游來源已從設定中移除，請在管理模式更換來源" : "上游來源已從設定中移除"}>🔗 ${o.source}（已移除）</span>`;
+      return html`<span class="link-src muted" title=${b.type === "comic" ? "上游來源已從設定中移除，可在管理模式解除後新增其他來源" : "上游來源已從設定中移除"}>🔗 ${o.source}（已移除）</span>`;
     }
     const name = u?.sourceName || o.source;
     return html`<a class="link link-src" href=${href("remote", o.source, "series", o.id)} title=${u?.error ? `上次檢查失敗：${u.error}` : ""}>
@@ -580,7 +580,7 @@ export class LorekSeriesPage extends LitElement {
     if (u?.next && !u.error) note += `，下次約 ${when(u.next)}`;
     else if (u?.next) note += `；下次約 ${when(u.next)}`;
     else if (u?.auto && u.hours === 0) note += "（設定中已關閉自動檢查）";
-    if (gone) note = b.type === "comic" ? "上游來源已從設定中移除，無法自動更新，請按「更換來源」改用其他來源" : "上游來源已從設定中移除，無法自動更新";
+    if (gone) note = b.type === "comic" ? "上游來源已從設定中移除，無法自動更新；可先「解除」，再「新增來源」改用其他來源" : "上游來源已從設定中移除，無法自動更新";
     return html`<div class="origin">
       <span class="src">🔗
         ${gone ? html`<span class="muted">${name}</span>` : html`<a class="link" href=${href("remote", o.source, "series", o.id)}>${name}・線上章節</a>`}
@@ -594,8 +594,7 @@ export class LorekSeriesPage extends LitElement {
         : ""}
       <span class="note ${u?.error || gone ? "err" : ""}">${note}</span>
       <span class="grow"></span>
-      ${b.type === "comic" ? html`<button class="btn sm ${gone ? "primary" : ""}" @click=${() => this.relink(b)}>更換來源</button>` : ""}
-      <button class="btn sm ghost" @click=${() => this.unlink(b)}>解除</button>
+      <button class="btn sm ${gone ? "primary" : "ghost"}" @click=${() => this.unlink(b)}>解除</button>
     </div>`;
   }
 
@@ -932,7 +931,7 @@ export class LorekSeriesPage extends LitElement {
                 : html`<button class="btn sm" @click=${() => this.uploadCBZ(b)}>↑ 上傳 cbz</button>
                     <button class="btn sm" @click=${() => this.uploadImages(b)}>上傳圖片建立新章</button>`}
               ${!b.origin && b.type === "comic" && this.hasRemotes
-                ? html`<button class="btn sm" @click=${() => this.relink(b)}>🔗 連結線上來源</button>`
+                ? html`<button class="btn sm" @click=${() => this.relink(b)}>🔗 新增來源</button>`
                 : ""}
               <button class="btn sm" @click=${() => this.renameBook(b)}>${single ? "改名為…" : "改名"}</button>
               <button class="btn sm danger" @click=${() => this.deleteBook(b)}>刪除</button>

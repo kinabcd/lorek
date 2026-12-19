@@ -10,8 +10,9 @@ type Where = "library" | "search";
 
 const norm = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 
-// The dialog that links a book of a bookshelf comic to a series of an online
-// source, or switches it to another one (spec §8.6). onDone receives the
+// The dialog that links a book of a bookshelf comic, not linked yet, to a
+// series of an online source (spec §8.6); to switch sources the book is
+// unlinked first. onDone receives the
 // result, or null when cancelled.
 @customElement("lorek-relink")
 export class LorekRelink extends LitElement {
@@ -130,10 +131,7 @@ export class LorekRelink extends LitElement {
     api.listRemotes().then(
       (r) => {
         this.remotes = r;
-        const cur = this.book.origin?.source;
-        // Default to another source than the current one, which may be gone.
-        const pick = r.find((x) => x.id !== cur) ?? r[0];
-        if (pick) this.setRemote(pick.id);
+        if (r[0]) this.setRemote(r[0].id);
       },
       (e) => (this.error = e instanceof Error ? e.message : String(e)),
     );
@@ -246,12 +244,11 @@ export class LorekRelink extends LitElement {
     if (!items.length) {
       return html`<div class="empty">${this.where === "search" && !this.catalog ? "這個來源沒有可搜尋的目錄" : "找不到，換個關鍵字或改到「搜尋來源」找找看"}</div>`;
     }
-    const cur = this.book.origin;
     return html`<div class="list">
       ${items.slice(0, 100).map(
         (it) => html`<button class="item ${this.picked?.id === it.id ? "on" : ""}" @click=${() => this.pick(it)}>
           <lorek-cover .name=${it.name} .src=${api.remoteCoverURL(this.rid, it.id)}></lorek-cover>
-          <span><b>${it.name}</b><small>${it.authors.join("、")}${cur?.source === this.rid && cur.id === it.id ? "・目前的來源" : it.local ? "・已連結到書架上的其他本" : ""}</small></span>
+          <span><b>${it.name}</b><small>${it.authors.join("、")}${it.local ? "・已連結到書架上的其他本" : ""}</small></span>
         </button>`,
       )}
     </div>`;
@@ -272,9 +269,8 @@ export class LorekRelink extends LitElement {
 
   override render() {
     const remotes = this.remotes;
-    const linked = !!this.book.origin;
     const what = this.series.books.length > 1 || this.book.id !== "-" ? `「${this.book.title}」` : "";
-    return html`<lorek-dialog wide heading=${`${what}${linked ? "更換來源" : "連結線上來源"}`} .onClose=${() => this.onDone(null)}>
+    return html`<lorek-dialog wide heading=${`${what}新增來源`} .onClose=${() => this.onDone(null)}>
       ${remotes && !remotes.length ? html`<div class="empty">還沒有線上來源，請先到「探索」新增來源。</div>` : ""}
       ${remotes?.length
         ? html`<form @submit=${this.usePasted}>
@@ -305,7 +301,7 @@ export class LorekRelink extends LitElement {
         : ""}
       ${this.error ? html`<div class="error">${this.error}</div>` : ""}
       <button slot="footer" class="btn" @click=${() => this.onDone(null)}>取消</button>
-      <button slot="footer" class="btn primary" ?disabled=${!this.preview || this.busy} @click=${this.apply}>${linked ? "改用這個來源" : "連結"}</button>
+      <button slot="footer" class="btn primary" ?disabled=${!this.preview || this.busy} @click=${this.apply}>連結</button>
     </lorek-dialog>`;
   }
 }

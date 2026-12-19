@@ -421,7 +421,7 @@ export class LorekRemoteSeries extends LitElement {
         run: () =>
           void copyDialog(
             "連結到既有的一本",
-            "複製下面這串文字，到書架上那個系列的「管理」→ 那一本的「🔗 連結線上來源」，貼到「貼上連結」欄位。",
+            "複製下面這串文字，到書架上那個系列的「管理」→ 那一本的「🔗 新增來源」，貼到「貼上連結」欄位。",
             api.remoteLink(this.rid, this.sid),
             "連結後這部作品的章節就會下載到那一本，自動追更也會放在那裡。",
           ),

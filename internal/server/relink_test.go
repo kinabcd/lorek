@@ -49,13 +49,20 @@ func TestRelink(t *testing.T) {
 	waitJob(t, e, job.ID)
 	base := "/api/series/" + url.PathEscape(job.Local) + "/books/-"
 
-	// The source goes away; the series switches to the other one.
+	// The source goes away; the series switches to the other one, after
+	// unlinking the book.
 	e.json("PUT", "/api/sources", src[1:], nil)
 	var res relinkResult
+	if resp := e.json("POST", base+"/origin?dry=1", relinkRequest{Source: "nas", ID: "7"}, nil); resp.StatusCode != 409 {
+		t.Fatalf("linked book: %d", resp.StatusCode)
+	}
+	if resp := e.json("DELETE", base+"/origin", nil, nil); resp.StatusCode != 200 {
+		t.Fatalf("unlink: %d", resp.StatusCode)
+	}
 	if resp := e.json("POST", base+"/origin?dry=1", relinkRequest{Source: "nas", ID: "7"}, &res); resp.StatusCode != 200 || res.Matched != 2 || res.Series != nil {
 		t.Fatalf("dry run: %d %+v", resp.StatusCode, res)
 	}
-	if ser, _ := e.lib.Series(job.Local); ser.Books[0].Origin.Source != "home" {
+	if ser, _ := e.lib.Series(job.Local); ser.Books[0].Origin != nil {
 		t.Fatal("dry run changed the series")
 	}
 	if resp := e.json("POST", base+"/origin", relinkRequest{Source: "nas", ID: "7"}, &res); resp.StatusCode != 200 || res.Matched != 2 || res.Missing != 0 || len(res.Unmatched) != 0 {

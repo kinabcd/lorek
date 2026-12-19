@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -11,10 +12,10 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// Switching the upstream of a book (spec §8.6): a book of a bookshelf comic
-// is linked to another remote series, possibly on another source, and its
-// chapters are matched to the chapters there, so they are neither
-// downloaded again nor taken as new.
+// Linking a book to an upstream (spec §8.6): a book of a bookshelf comic,
+// not linked or unlinked from its old source, is linked to a remote series,
+// possibly on another source, and its chapters are matched to the chapters
+// there, so they are neither downloaded again nor taken as new.
 
 type relinkRequest struct {
 	Source string `json:"source"`
@@ -112,7 +113,8 @@ func matchChapters(local []localUnit, remote []source.Unit) map[string]string {
 	return out
 }
 
-// relink links a book of a bookshelf comic to a remote series; with ?dry=1
+// relink links a book of a bookshelf comic, not linked yet, to a remote
+// series; with ?dry=1
 // it only reports how the chapters would match.
 func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	var req relinkRequest
@@ -138,7 +140,12 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "沒有這個線上來源")
 		return
 	}
-	if other, obid := s.lib.FindOrigin(req.Source, req.ID); other != "" && (other != ls.ID || obid != book.ID) {
+	// To switch sources the book is unlinked first.
+	if book.Origin != nil {
+		writeError(w, http.StatusConflict, "這一本已連結線上來源，請先解除")
+		return
+	}
+	if other, obid := s.lib.FindOrigin(req.Source, req.ID); other != "" && other != ls.ID {
 		name := other
 		if o, err := s.lib.Series(other); err == nil {
 			name = o.Name
@@ -150,8 +157,15 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = downloadable(d)
 	}
+	if err == nil && d.Kind != source.KindComic {
+		err = fmt.Errorf("%w: 漫畫的本只能連結線上漫畫", source.ErrWrongKind)
+	}
 	if err != nil {
 		remoteFail(w, err)
+		return
+	}
+	if lb := ls.OriginBook(req.Source, d.ID, ""); lb != nil {
+		writeError(w, http.StatusConflict, "這部線上漫畫已連結到這個系列的「"+lb.Title+"」")
 		return
 	}
 	var local []localUnit
@@ -179,14 +193,6 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("dry") != "" {
 		writeJSON(w, http.StatusOK, res)
 		return
-	}
-	// The progress of the source linked before goes back there.
-	if o := book.Origin; o != nil && (o.Source != req.Source || o.ID != d.ID) {
-		s.moveOut(ls, book.ID)
-		if _, err := s.lib.Unlink(ls.ID, book.ID); err != nil {
-			fail(w, err)
-			return
-		}
 	}
 	if _, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, "", units); err != nil {
 		fail(w, err)
