@@ -532,7 +532,6 @@ export class LorekRemoteSeries extends LitElement {
     return html`<div class="topbar">
         <lorek-nav .crumbs=${[...crumbs, { label: s.name }]} .fallback=${back}></lorek-nav>
         <div class="grow"></div>
-        <span class="muted" style="font-size:13px">${s.source.name}</span>
         <lorek-downloads></lorek-downloads>
       </div>
       <div class="wrap">
