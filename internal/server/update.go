@@ -188,7 +188,7 @@ func (s *Server) checkOrigin(ctx context.Context, rm *remote, ls *library.Series
 						fresh = append(fresh, u)
 					}
 				}
-			case volumes && d.Kind == source.KindNovel:
+			case volumes && volumed(d):
 				// A volume is new when none of its chapters was known.
 				if slices.ContainsFunc(b.Units, func(u source.Unit) bool { return slices.Contains(st.Known, u.ID) }) {
 					continue

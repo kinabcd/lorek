@@ -33,6 +33,9 @@ export class LorekRelink extends LitElement {
   @state() accessor busy = false;
   @state() accessor error = "";
   @state() accessor pasted = "";
+  // the books of the picked series when it has several, and the one chosen
+  @state() accessor books: { id: string; title: string }[] = [];
+  @state() accessor rbook = "";
 
   // the whole library of the chosen source, filtered here
   private library: RemoteItem[] = [];
@@ -201,22 +204,59 @@ export class LorekRelink extends LitElement {
         inLibrary: false, categories: [], local: d.local ?? "",
       };
       this.items = [it];
-      await this.pick(it);
+      await this.pick(it, l.book);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       this.busy = false;
     }
   }
 
-  private async pick(it: RemoteItem | null) {
+  private async pick(it: RemoteItem | null, book = "") {
     this.picked = it;
     this.preview = null;
+    this.books = [];
+    this.rbook = "";
     if (!it) return;
     this.busy = true;
     this.error = "";
     try {
-      const r = await api.relinkBook(this.series.id, this.book.id, this.rid, it.id, true);
-      if (this.picked === it) this.preview = r;
+      const d = await api.remoteSeries(this.rid, it.id);
+      if (this.picked !== it) return;
+      if (d.books.length > 1) {
+        this.books = d.books;
+        // the book pasted, or one titled like this book
+        this.rbook =
+          d.books.find((b) => b.id === book)?.id ??
+          d.books.find((b) => norm(b.title) === norm(this.book.title))?.id ??
+          d.books[0]!.id;
+      }
+      await this.check(it);
+    } catch (e) {
+      if (this.picked === it) this.error = e instanceof Error ? e.message : String(e);
+      this.busy = false;
+    }
+  }
+
+  private async setBook(id: string) {
+    this.rbook = id;
+    this.preview = null;
+    if (!this.picked) return;
+    this.busy = true;
+    this.error = "";
+    try {
+      await this.check(this.picked);
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      this.busy = false;
+    }
+  }
+
+  // check previews linking to the picked series, and its chosen book.
+  private async check(it: RemoteItem) {
+    const book = this.rbook;
+    try {
+      const r = await api.relinkBook(this.series.id, this.book.id, this.rid, it.id, book, true);
+      if (this.picked === it && this.rbook === book) this.preview = r;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -229,7 +269,7 @@ export class LorekRelink extends LitElement {
     this.busy = true;
     this.error = "";
     try {
-      this.onDone(await api.relinkBook(this.series.id, this.book.id, this.rid, this.picked.id));
+      this.onDone(await api.relinkBook(this.series.id, this.book.id, this.rid, this.picked.id, this.rbook));
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -252,6 +292,16 @@ export class LorekRelink extends LitElement {
         </button>`,
       )}
     </div>`;
+  }
+
+  private renderBooks() {
+    if (this.books.length < 2) return "";
+    return html`<label class="bar">
+      這部線上漫畫有 ${this.books.length} 本，連結到
+      <select class="input" .value=${this.rbook} @change=${(e: Event) => this.setBook((e.target as HTMLSelectElement).value)}>
+        ${this.books.map((b) => html`<option value=${b.id} ?selected=${b.id === this.rbook}>${b.title}</option>`)}
+      </select>
+    </label>`;
   }
 
   private renderPreview() {
@@ -297,7 +347,7 @@ export class LorekRelink extends LitElement {
               <input class="input" type="search" placeholder="漫畫名稱" .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLInputElement).value)} />
               <button class="btn">搜尋</button>
             </form>
-            ${this.renderList()} ${this.renderPreview()}`
+            ${this.renderList()} ${this.renderBooks()} ${this.renderPreview()}`
         : ""}
       ${this.error ? html`<div class="error">${this.error}</div>` : ""}
       <button slot="footer" class="btn" @click=${() => this.onDone(null)}>取消</button>

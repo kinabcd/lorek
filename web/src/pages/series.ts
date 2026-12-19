@@ -459,14 +459,14 @@ export class LorekSeriesPage extends LitElement {
   private async addFollow() {
     const text = await promptDialog(
       "新增追蹤",
-      "線上小說的連結",
+      "線上作品的連結",
       "",
-      "到線上小說的作品頁按「🔗 複製連結」，貼在這裡。之後那部作品新增的卷，會自動在這個系列建立並下載。",
+      "到線上小說，或有多本的線上漫畫的作品頁按「🔗 複製連結」，貼在這裡。之後那部作品新增的卷或本，會自動在這個系列建立並下載。",
     );
     if (!text) return;
     const l = api.parseRemoteLink(text);
     if (!l) {
-      showError(new Error("看不懂這串文字，請到線上小說的作品頁按「🔗 複製連結」。"));
+      showError(new Error("看不懂這串文字，請到線上作品頁按「🔗 複製連結」。"));
       return;
     }
     await this.run(() => api.addFollow(this.sid, { source: l.rid, id: l.sid }));
@@ -480,7 +480,7 @@ export class LorekSeriesPage extends LitElement {
     return html`<dt>追蹤</dt>
       <dd class="follows">
         ${s.follows.map((f) => html`<div class="frow">${this.renderFollow(f)}</div>`)}
-        <button class="btn sm" title="貼上線上小說的連結，追蹤它之後新增的卷" @click=${this.addFollow}>＋ 新增追蹤</button>
+        <button class="btn sm" title="貼上線上作品的連結，追蹤它之後新增的卷或本" @click=${this.addFollow}>＋ 新增追蹤</button>
       </dd>`;
   }
 

@@ -384,8 +384,12 @@ func (s *Server) jobBook(j *Job) (string, error) {
 	}
 	if lb := ls.OriginBook(j.Source, j.Series, j.remoteBook()); lb != nil {
 		bid = lb.ID
-	} else if s.jobNovel(j, ls) {
-		if _, bid, err = s.addVolume(ls, library.KindNovel, j.Source, j.Series, j.remoteBook(), j.btitle); err != nil {
+	} else if s.jobVolumes(j, ls) {
+		kind := library.KindNovel
+		if j.Kind == source.KindComic {
+			kind = library.KindComic
+		}
+		if _, bid, err = s.addVolume(ls, kind, j.Source, j.Series, j.remoteBook(), j.btitle); err != nil {
 			return "", err
 		}
 	} else {
@@ -393,6 +397,19 @@ func (s *Server) jobBook(j *Job) (string, error) {
 	}
 	s.updateJob(j, func(j *Job) { j.book = bid })
 	return bid, nil
+}
+
+// jobVolumes reports whether job j makes the book it fills when ls has none
+// linked to its remote book: a volume of a novel, or a book of a comic of
+// several (see volumed).
+func (s *Server) jobVolumes(j *Job, ls *library.Series) bool {
+	switch j.Kind {
+	case source.KindNovel:
+		return true
+	case source.KindComic:
+		return j.remoteBook() != ""
+	}
+	return s.jobNovel(j, ls)
 }
 
 // jobNovel reports whether job j downloads novel chapters into ls.
@@ -468,18 +485,21 @@ func (s *Server) addVolume(ls *library.Series, kind library.Kind, rid, id, rbook
 }
 
 // downloadable reports why the chapters of d cannot be downloaded into the
-// bookshelf: comics must have a single book.
+// bookshelf.
 func downloadable(d *source.SeriesDetail) error {
-	if d.Kind == source.KindNovel {
-		return nil
-	}
-	if d.Kind != source.KindComic {
+	if d.Kind != source.KindNovel && d.Kind != source.KindComic {
 		return fmt.Errorf("%w: 不支援的作品類型 %q", source.ErrInvalid, d.Kind)
 	}
-	if len(d.Books) != 1 {
-		return fmt.Errorf("%w: 目前只能下載只有一本的線上漫畫", source.ErrInvalid)
-	}
 	return nil
+}
+
+// volumed reports whether the books of d go into bookshelf books one by one,
+// each made when its first chapter is downloaded, with the series following
+// d for the books it adds later: novels, whose books are volumes, and comics
+// of several books. A comic of one book goes into one bookshelf book linked
+// to the whole of it.
+func volumed(d *source.SeriesDetail) bool {
+	return d.Kind == source.KindNovel || len(d.Books) > 1
 }
 
 var (
@@ -497,7 +517,7 @@ func (s *Server) queueJob(rm *remote, d *source.SeriesDetail, ls *library.Series
 	bid := ""
 	if lb := ls.OriginBook(rm.cfg.ID, d.ID, rb.ID); lb != nil {
 		bid = lb.ID
-	} else if d.Kind != source.KindNovel {
+	} else if !volumed(d) {
 		return Job{}, errNoBook
 	}
 	name := d.Name
@@ -576,10 +596,11 @@ func numberSameTitles(all, chapters []source.Unit) []source.Unit {
 	return out
 }
 
-// createLocal creates the bookshelf series for a remote series. A comic
-// gets its "-" book linked; a novel starts with no book and follows the
-// remote series: its books come with the chapters downloaded. auto tells
-// whether the series is updated automatically.
+// createLocal creates the bookshelf series for a remote series. A comic of
+// one book gets its "-" book linked; a novel, or a comic of several books,
+// starts with no book and follows the remote series: its books come with the
+// chapters downloaded (see volumed). auto tells whether the series is
+// updated automatically.
 func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDetail, folder string, auto bool) (*library.Series, error) {
 	if folder == "" {
 		folder = d.Name
@@ -605,7 +626,8 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 	if err != nil {
 		return nil, err
 	}
-	if kind == library.KindComic {
+	volumes := volumed(d)
+	if !volumes {
 		ls, err = s.lib.Link(ls.ID, source.OnlineBook, rm.cfg.ID, d.ID, "", nil)
 		if err == nil && !auto {
 			ls, err = s.lib.SetAutoUpdate(ls.ID, source.OnlineBook, false)
@@ -619,7 +641,7 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 	if err != nil {
 		return nil, err
 	}
-	if kind == library.KindComic {
+	if !volumes {
 		s.saveCatalog(rm.cfg.ID, d.ID, d)
 		s.moveIn(ls.ID, source.OnlineBook)
 		if ls, err = s.lib.Series(ls.ID); err != nil {

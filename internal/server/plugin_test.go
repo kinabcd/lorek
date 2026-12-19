@@ -24,6 +24,11 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		return
+	case "comics":
+		if err := plugin.Serve(fakeComicsPlugin); err != nil {
+			os.Exit(1)
+		}
+		return
 	}
 	os.Exit(m.Run())
 }
@@ -40,6 +45,7 @@ func testConfig(t *testing.T) config.Config {
 	c.SourceTypes = map[string]config.SourceType{
 		"suwayomi": {Command: exe, Args: []string{"-test.run=^$"}, Env: map[string]string{"LOREK_TEST_PLUGIN": "suwayomi"}},
 		"novel":    {Command: exe, Args: []string{"-test.run=^$"}, Env: map[string]string{"LOREK_TEST_PLUGIN": "novel"}},
+		"comics":   {Command: exe, Args: []string{"-test.run=^$"}, Env: map[string]string{"LOREK_TEST_PLUGIN": "comics"}},
 	}
 	return c
 }
@@ -61,7 +67,7 @@ func TestSourceTypesStayPrivate(t *testing.T) {
 
 	var types []sourceTypeInfo
 	e.json("GET", "/api/source-types", nil, &types)
-	if len(types) != 2 || types[1].ID != "suwayomi" || types[1].Name != "Suwayomi" || types[1].Error != "" || len(types[1].Settings) != 3 || types[0].Name != "FakeNovel" {
+	if len(types) != 3 || types[2].ID != "suwayomi" || types[2].Name != "Suwayomi" || types[2].Error != "" || len(types[2].Settings) != 3 || types[0].Name != "FakeComics" || types[1].Name != "FakeNovel" {
 		t.Fatalf("types %+v", types)
 	}
 
@@ -76,7 +82,7 @@ func TestSourceTypesStayPrivate(t *testing.T) {
 		t.Fatalf("put config: %d", resp.StatusCode)
 	}
 	stored, _ := config.Load(filepath.Join(e.data, "config.json"))
-	if len(stored.SourceTypes) != 2 || stored.SourceTypes["suwayomi"].Command == "/bin/sh" || stored.SourceTypes["evil"].Command != "" {
+	if len(stored.SourceTypes) != 3 || stored.SourceTypes["suwayomi"].Command == "/bin/sh" || stored.SourceTypes["evil"].Command != "" {
 		t.Fatalf("source types changed: %+v", stored.SourceTypes)
 	}
 

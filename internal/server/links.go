@@ -69,8 +69,8 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 		remoteFail(w, err)
 		return
 	}
-	if d.Kind != source.KindNovel {
-		writeError(w, http.StatusBadRequest, "只能追蹤線上小說的新卷；漫畫請在「新增本」貼上連結")
+	if !volumed(d) {
+		writeError(w, http.StatusBadRequest, "只有一本的線上漫畫沒有新卷可追；請在「新增本」貼上那一本的連結")
 		return
 	}
 	if ls.FollowOf(rm.cfg.ID, d.ID) != nil {

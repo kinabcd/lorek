@@ -82,10 +82,9 @@ export class LorekBookForm extends LitElement {
       const book = l.book || s.books[0]?.id || "-";
       if (!s.books.some((b) => b.id === book)) {
         this.error = "線上作品沒有這一本。";
-      } else if (s.type === "comic" && s.books.length !== 1) {
-        this.error = "目前只能連結只有一本的線上漫畫。";
-      } else if (s.type === "novel" && !l.book && s.books.length > 1) {
-        this.error = "這是整部作品的連結。追蹤新卷請用「追蹤」的「＋ 新增追蹤」；這裡請貼某一卷旁的「🔗 複製連結」。";
+      } else if (!l.book && s.books.length > 1) {
+        const w = s.type === "novel" ? "卷" : "本";
+        this.error = `這是整部作品的連結。追蹤新${w}請用「追蹤」的「＋ 新增追蹤」；這裡請貼某一${w}旁的「🔗 複製連結」。`;
       } else {
         this.remote = { series: s, book };
         this.kind = s.type;

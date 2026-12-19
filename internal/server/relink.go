@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -20,6 +21,8 @@ import (
 type relinkRequest struct {
 	Source string `json:"source"`
 	ID     string `json:"id"`
+	// Book is the book of a remote comic of several to link to.
+	Book string `json:"book,omitempty"`
 }
 
 type relinkResult struct {
@@ -114,7 +117,7 @@ func matchChapters(local []localUnit, remote []source.Unit) map[string]string {
 }
 
 // relink links a book of a bookshelf comic, not linked yet, to a remote
-// series; with ?dry=1
+// series, or to one book of a remote comic of several; with ?dry=1
 // it only reports how the chapters would match.
 func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	var req relinkRequest
@@ -164,7 +167,20 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		remoteFail(w, err)
 		return
 	}
-	if lb := ls.OriginBook(req.Source, d.ID, ""); lb != nil {
+	// A comic of several books is linked one book at a time.
+	rbook := ""
+	if len(d.Books) > 1 {
+		if req.Book == "" || req.Book == source.OnlineBook {
+			writeError(w, http.StatusBadRequest, "這部線上漫畫有多本，請選擇要連結哪一本")
+			return
+		}
+		if !slices.ContainsFunc(d.Books, func(b source.Book) bool { return b.ID == req.Book }) {
+			writeError(w, http.StatusNotFound, "線上漫畫沒有這一本")
+			return
+		}
+		rbook = req.Book
+	}
+	if lb := ls.OriginBook(req.Source, d.ID, rbook); lb != nil && lb.ID != book.ID {
 		writeError(w, http.StatusConflict, "這部線上漫畫已連結到這個系列的「"+lb.Title+"」")
 		return
 	}
@@ -176,7 +192,9 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	}
 	var remote []source.Unit
 	for _, b := range d.Books {
-		remote = append(remote, b.Units...)
+		if rbook == "" || b.ID == rbook {
+			remote = append(remote, b.Units...)
+		}
 	}
 	units := matchChapters(local, remote)
 	res := relinkResult{Matched: len(units), Local: len(local), Chapters: len(remote), Unmatched: []string{}}
@@ -194,7 +212,7 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	if _, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, "", units); err != nil {
+	if _, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, rbook, units); err != nil {
 		fail(w, err)
 		return
 	}
@@ -205,7 +223,11 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// What is there now is the starting point of the automatic update.
-	s.markChecked(req.Source, d.ID, d)
+	if rbook == "" {
+		s.markChecked(req.Source, d.ID, d)
+	} else {
+		s.startFrom(req.Source, d, func(b source.Book) bool { return b.ID == rbook })
+	}
 	info := s.updateInfo(res.Series.FindBook(book.ID))
 	res.Info = &info
 	writeJSON(w, http.StatusOK, res)

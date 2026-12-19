@@ -703,9 +703,10 @@ export interface RelinkResult {
 }
 
 // relinkBook links a book of a bookshelf comic to a remote series (spec
-// §8.6); with dry set it only reports how the chapters would match.
-export const relinkBook = (sid: string, bid: string, source: string, id: string, dry = false) =>
-  json<RelinkResult>("POST", `${bpath(sid, bid)}/origin${dry ? "?dry=1" : ""}`, { source, id });
+// §8.6), or to one book of a remote comic of several; with dry set it only
+// reports how the chapters would match.
+export const relinkBook = (sid: string, bid: string, source: string, id: string, book: string, dry = false) =>
+  json<RelinkResult>("POST", `${bpath(sid, bid)}/origin${dry ? "?dry=1" : ""}`, { source, id, ...(book ? { book } : {}) });
 
 export const listDownloads = () => json<DownloadJob[]>("GET", "/api/downloads");
 export const retryDownload = (id: string) => json<void>("POST", `/api/downloads/${path(id)}/retry`);
