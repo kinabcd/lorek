@@ -34,19 +34,21 @@ import (
 const keepJobs = 30
 
 type Job struct {
-	ID      string    `json:"id"`
-	Source  string    `json:"source"`
-	Series  string    `json:"series"` // remote series ID
-	Local   string    `json:"local"`  // bookshelf series ID
-	Name    string    `json:"name"`
-	State   string    `json:"state"` // queued, running, waiting, done, failed, cancelled
-	Total   int       `json:"total"`
-	Done    int       `json:"done"`
-	Failed  int       `json:"failed"`
-	Current string    `json:"current"` // chapter being downloaded, with page count
-	Error   string    `json:"error,omitempty"`
-	Auto    bool      `json:"auto,omitempty"` // queued by the automatic update
-	Created time.Time `json:"created"`
+	ID      string `json:"id"`
+	Source  string `json:"source"`
+	Series  string `json:"series"` // remote series ID
+	Local   string `json:"local"`  // bookshelf series ID
+	Name    string `json:"name"`
+	State   string `json:"state"` // queued, running, waiting, done, failed, cancelled
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	Failed  int    `json:"failed"`
+	Current string `json:"current"` // chapter being downloaded, with page count
+	Error   string `json:"error,omitempty"`
+	Auto    bool   `json:"auto,omitempty"` // queued by the automatic update
+	// Kind is that of the remote series; "" in jobs saved by older versions.
+	Kind    source.Kind `json:"kind,omitempty"`
+	Created time.Time   `json:"created"`
 	// A job whose chapters failed waits until RetryAt, then goes to the end
 	// of the queue again with only those chapters.
 	Attempts int       `json:"attempts,omitempty"` // retries so far
@@ -382,8 +384,8 @@ func (s *Server) jobBook(j *Job) (string, error) {
 	}
 	if lb := ls.OriginBook(j.Source, j.Series, j.remoteBook()); lb != nil {
 		bid = lb.ID
-	} else if ls.Type == library.KindNovel {
-		if _, bid, err = s.addVolume(ls, j.Source, j.Series, j.remoteBook(), j.btitle); err != nil {
+	} else if s.jobNovel(j, ls) {
+		if _, bid, err = s.addVolume(ls, library.KindNovel, j.Source, j.Series, j.remoteBook(), j.btitle); err != nil {
 			return "", err
 		}
 	} else {
@@ -391,6 +393,17 @@ func (s *Server) jobBook(j *Job) (string, error) {
 	}
 	s.updateJob(j, func(j *Job) { j.book = bid })
 	return bid, nil
+}
+
+// jobNovel reports whether job j downloads novel chapters into ls.
+func (s *Server) jobNovel(j *Job, ls *library.Series) bool {
+	if j.Kind != "" {
+		return j.Kind == source.KindNovel
+	}
+	if bid := s.knownBook(j, ls); bid != "" {
+		return ls.BookType(bid) == library.KindNovel
+	}
+	return ls.Type == library.KindNovel
 }
 
 // knownBook returns the bookshelf book of job j without making one, or "".
@@ -407,9 +420,9 @@ func (s *Server) knownBook(j *Job, ls *library.Series) string {
 	return ""
 }
 
-// addVolume adds to novel series ls a book named title, linked to book
-// rbook of remote series id.
-func (s *Server) addVolume(ls *library.Series, rid, id, rbook, title string) (*library.Series, string, error) {
+// addVolume adds to series ls a book of type kind named title, linked to
+// book rbook of remote series id.
+func (s *Server) addVolume(ls *library.Series, kind library.Kind, rid, id, rbook, title string) (*library.Series, string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || title == source.OnlineBook {
 		title = ls.Name
@@ -421,7 +434,7 @@ func (s *Server) addVolume(ls *library.Series, rid, id, rbook, title string) (*l
 			name = fmt.Sprintf("%s (%d)", title, i)
 		}
 		var next *library.Series
-		next, err = s.lib.CreateBook(ls.ID, name)
+		next, err = s.lib.CreateBook(ls.ID, name, kind)
 		if errors.Is(err, library.ErrExists) && i < 100 {
 			continue
 		}
@@ -440,7 +453,7 @@ func (s *Server) addVolume(ls *library.Series, rid, id, rbook, title string) (*l
 		}
 		next, err = s.lib.Link(ls.ID, bid, rid, id, rbook, nil)
 		// A volume of a series not updated automatically is not either.
-		if err == nil && follows(ls, rid, id) && ls.Follow.NoAutoUpdate {
+		if f := ls.FollowOf(rid, id); err == nil && f != nil && f.NoAutoUpdate {
 			next, err = s.lib.SetAutoUpdate(ls.ID, bid, false)
 		}
 		if err == nil {
@@ -484,7 +497,7 @@ func (s *Server) queueJob(rm *remote, d *source.SeriesDetail, ls *library.Series
 	bid := ""
 	if lb := ls.OriginBook(rm.cfg.ID, d.ID, rb.ID); lb != nil {
 		bid = lb.ID
-	} else if ls.Type != library.KindNovel {
+	} else if d.Kind != source.KindNovel {
 		return Job{}, errNoBook
 	}
 	name := d.Name
@@ -500,7 +513,7 @@ func (s *Server) queueJob(rm *remote, d *source.SeriesDetail, ls *library.Series
 	ctx, cancel := context.WithCancel(source.WithBackground(context.Background()))
 	j := &Job{
 		ID: randomID(), Source: rm.cfg.ID, Series: d.ID, Local: ls.ID, Name: name,
-		State: "queued", Total: len(chapters), Auto: auto, Created: time.Now().UTC(),
+		State: "queued", Total: len(chapters), Auto: auto, Kind: d.Kind, Created: time.Now().UTC(),
 		src: rm.src, book: bid, rbook: rbook, btitle: rb.Title, catalog: unitIDs(rb.Units), chapters: chapters, cancel: cancel, ctx: ctx,
 	}
 	s.dl.mu.Lock()
@@ -600,7 +613,7 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 	} else {
 		// The empty "-" CreateSeries made is not needed.
 		if ls, err = s.lib.DeleteBook(ls.ID, source.OnlineBook); err == nil {
-			ls, err = s.lib.SetFollow(ls.ID, &library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !auto})
+			ls, err = s.lib.Follow(ls.ID, library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !auto})
 		}
 	}
 	if err != nil {
@@ -844,7 +857,7 @@ func imageExt(ct string, data []byte) string {
 // downloadChapter fetches the missing pages of one chapter, then packs them
 // into a cbz and adds it to the bookshelf.
 func (s *Server) downloadChapter(j *Job, index, count int, u source.Unit) error {
-	if ls, err := s.lib.Series(j.Local); err == nil && ls.Type == library.KindNovel {
+	if ls, err := s.lib.Series(j.Local); err == nil && s.jobNovel(j, ls) {
 		return s.downloadArticle(j, u)
 	}
 	ctx := j.ctx

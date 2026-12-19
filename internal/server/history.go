@@ -93,7 +93,7 @@ func (s *Server) readHistory() []historyEntry {
 
 // localEntry is the history entry of unit uid of book bid of ls.
 func localEntry(ls *library.Series, bid, uid string, page int, position float64, at time.Time) historyEntry {
-	e := historyEntry{Series: ls.ID, Type: source.Kind(ls.Type), Name: ls.Name, Book: bid, Unit: uid, Page: page, Position: position, UpdatedAt: at}
+	e := historyEntry{Series: ls.ID, Type: source.Kind(ls.BookType(bid)), Name: ls.Name, Book: bid, Unit: uid, Page: page, Position: position, UpdatedAt: at}
 	if b, u := ls.FindUnit(bid, uid); u != nil {
 		e.UnitTitle = u.Title
 		if len(ls.Books) > 1 || b.ID != "-" {

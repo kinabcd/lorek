@@ -154,7 +154,7 @@ func TestProgress(t *testing.T) {
 func TestBooks(t *testing.T) {
 	dir, l := sampleLibrary(t)
 	// A book can be added next to a lone "-".
-	if s, err := l.CreateBook("小精灵是恶棍", "第二部"); err != nil || len(s.Books) != 2 || s.FindBook("-") == nil {
+	if s, err := l.CreateBook("小精灵是恶棍", "第二部", ""); err != nil || len(s.Books) != 2 || s.FindBook("-") == nil {
 		t.Fatalf("next to a lone '-': %v", err)
 	}
 	if _, err := l.SaveOrder("範例小說", Order{Books: []string{"第二卷", "第一卷"}, Units: map[string][]string{"第一卷": {"第2章.md"}}}); err != nil {
@@ -178,10 +178,10 @@ func TestBooks(t *testing.T) {
 	if p.Book != "第1卷" || !p.isFinished("第1卷", "第1章.md") {
 		t.Fatalf("progress %+v", p)
 	}
-	if _, err := l.CreateBook("範例小說", "第二卷"); !errors.Is(err, ErrExists) {
+	if _, err := l.CreateBook("範例小說", "第二卷", ""); !errors.Is(err, ErrExists) {
 		t.Fatalf("duplicate: %v", err)
 	}
-	s, err = l.CreateBook("範例小說", "外傳")
+	s, err = l.CreateBook("範例小說", "外傳", "")
 	if err != nil || s.FindBook("外傳") == nil {
 		t.Fatalf("create %v", err)
 	}

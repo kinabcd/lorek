@@ -83,10 +83,10 @@ func (l *Library) OpenCover(sid string) (*PageFile, error) {
 		}
 		return &PageFile{ReadCloser: f, Name: s.cover, ContentType: imageType(s.cover), Size: fi.Size(), ModTime: fi.ModTime(), ETag: fileETag(fi)}, nil
 	}
-	if s.Type != KindComic {
-		return nil, ErrNotFound
-	}
 	for _, b := range s.Books {
+		if b.Type != KindComic {
+			continue
+		}
 		for _, u := range b.Units {
 			if pf, err := l.OpenPage(sid, b.ID, u.ID, 0); err == nil {
 				return pf, nil

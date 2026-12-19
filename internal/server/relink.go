@@ -124,13 +124,13 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if ls.Type != library.KindComic {
-		writeError(w, http.StatusBadRequest, "只有漫畫系列可以連結線上來源")
-		return
-	}
 	book := ls.FindBook(r.PathValue("bid"))
 	if book == nil {
 		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if book.Type != library.KindComic {
+		writeError(w, http.StatusBadRequest, "只有漫畫的本可以連結線上來源")
 		return
 	}
 	rm, ok := s.remote(req.Source)

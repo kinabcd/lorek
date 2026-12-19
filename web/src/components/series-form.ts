@@ -1,7 +1,7 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { CountItem, Direction, EditableMeta, Kind, Series, Status, ViewMode } from "../api.ts";
+import type { CountItem, Direction, EditableMeta, Kind, Series, SeriesKind, Status, ViewMode } from "../api.ts";
 import { theme } from "../styles.ts";
 import { showError } from "../toast.ts";
 import type { LorekTagsInput } from "./tags-input.ts";
@@ -48,7 +48,7 @@ export class LorekSeriesForm extends LitElement {
   @property({ attribute: false })
   accessor onDone: (s: Series | null) => void = () => {};
 
-  @state() accessor kind: Kind = "novel";
+  @state() accessor kind: SeriesKind = "novel";
   @state() accessor name = "";
   @state() accessor folder = "";
   @state() accessor folderTouched = false;
@@ -121,12 +121,18 @@ export class LorekSeriesForm extends LitElement {
     api.listAuthors().then((a) => (this.authorList = a), () => {});
   }
 
+  // hasComic tells whether the series has comic books, read with the
+  // settings of the comic reader.
+  private get hasComic(): boolean {
+    return this.kind === "comic" || this.kind === "mixed";
+  }
+
   private meta(): EditableMeta {
     const inputs = this.renderRoot.querySelectorAll<LorekTagsInput>("lorek-tags-input");
     const authors = inputs[0]?.commit() ?? this.authors;
     const tags = inputs[1]?.commit() ?? this.tags;
     const m: EditableMeta = { name: this.name.trim(), authors, tags, status: this.status, summary: this.summary };
-    if (this.kind === "comic") {
+    if (this.hasComic) {
       m.viewMode = this.viewMode;
       m.direction = this.direction;
     }
@@ -144,7 +150,7 @@ export class LorekSeriesForm extends LitElement {
     try {
       let s: Series;
       if (!this.series) {
-        s = await api.createSeries(this.folder.trim() || meta.name, this.kind, meta);
+        s = await api.createSeries(this.folder.trim() || meta.name, this.kind === "comic" ? "comic" : "novel", meta);
       } else {
         s = await api.saveMeta(this.series.id, meta);
         const folder = this.folder.trim();
@@ -197,8 +203,8 @@ export class LorekSeriesForm extends LitElement {
     return html`<lorek-dialog heading=${s ? "編輯系列" : "新增系列"} .onClose=${() => this.onDone(null)}>
       ${!s
         ? html`<div class="field">
-            <label>類型（建立後不可更改）</label>
-            ${this.seg<Kind>(this.kind, [["novel", "小說"], ["comic", "漫畫"]], (v) => (this.kind = v))}
+            <label>類型</label>
+            ${this.seg<Kind>(this.kind === "comic" ? "comic" : "novel", [["novel", "小說"], ["comic", "漫畫"]], (v) => (this.kind = v))}
           </div>`
         : ""}
       <div class="field">
@@ -240,14 +246,14 @@ export class LorekSeriesForm extends LitElement {
           <label>狀態</label>
           ${this.seg<Status>(this.status, [["ongoing", "連載"], ["completed", "完結"]], (v) => (this.status = v))}
         </div>
-        ${this.kind === "comic"
+        ${this.hasComic
           ? html`<div class="field">
               <label>漫畫瀏覽方式</label>
               ${this.seg<ViewMode | "">(this.viewMode, [["", "預設"], ["single", "單頁"], ["webtoon", "條漫"]], (v) => (this.viewMode = v))}
             </div>`
           : ""}
       </div>
-      ${this.kind === "comic"
+      ${this.hasComic
         ? html`<div class="field">
             <label>單頁翻頁方向</label>
             ${this.seg<Direction | "">(this.direction, [["", "預設"], ["ltr", "左→右"], ["rtl", "右→左（日漫）"]], (v) => (this.direction = v))}

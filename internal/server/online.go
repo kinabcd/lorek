@@ -149,7 +149,7 @@ func (s *Server) moveOut(ls *library.Series, bid string) {
 				st.Name = ls.Name
 			}
 			if st.Kind == "" {
-				st.Kind = source.Kind(ls.Type)
+				st.Kind = source.Kind(ls.BookType(bid))
 			}
 		}); err != nil {
 			slog.Warn("move progress out", "series", ls.ID, "err", err)

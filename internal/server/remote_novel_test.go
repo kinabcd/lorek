@@ -168,7 +168,7 @@ func TestRemoteNovelDownload(t *testing.T) {
 	if resp := e.json("POST", base+"/add", addRequest{Folder: "線上小說"}, &ls); resp.StatusCode != 201 {
 		t.Fatalf("add: %d", resp.StatusCode)
 	}
-	if ls.Type != library.KindNovel || len(ls.Books) != 0 || ls.Follow == nil || ls.Follow.Source != "nv" || ls.Follow.ID != "n1" {
+	if ls.Type != library.KindNovel || len(ls.Books) != 0 || ls.FollowOf("nv", "n1") == nil || len(ls.Follows) != 1 {
 		t.Fatalf("added %+v", ls)
 	}
 	if resp := e.json("POST", base+"/add", addRequest{Folder: "另一份"}, nil); resp.StatusCode != 409 {
@@ -244,7 +244,7 @@ func TestRemoteNovelDownload(t *testing.T) {
 		checkResult
 		Info updateInfo `json:"info"`
 	}{}
-	if resp := e.json("POST", "/api/series/"+ls.ID+"/follow", nil, &res); resp.StatusCode != 200 {
+	if resp := e.json("POST", "/api/series/"+ls.ID+"/follows/nv/n1", nil, &res); resp.StatusCode != 200 {
 		t.Fatalf("check series: %d", resp.StatusCode)
 	}
 	if res.New != 2 || len(res.Jobs) != 1 || res.Job.Name != "小說・第三卷" || res.Info.Book != "" {
@@ -274,11 +274,11 @@ func TestRemoteNovelDownload(t *testing.T) {
 
 	// Following can be turned off, then stopped; the books stay linked.
 	var fi updateInfo
-	if resp := e.json("PUT", "/api/series/"+ls.ID+"/follow", map[string]bool{"auto": false}, &fi); resp.StatusCode != 200 || fi.Auto {
+	if resp := e.json("PUT", "/api/series/"+ls.ID+"/follows/nv/n1", map[string]bool{"auto": false}, &fi); resp.StatusCode != 200 || fi.Auto {
 		t.Fatalf("auto off: %d %+v", resp.StatusCode, fi)
 	}
 	var after library.Series
-	if resp := e.json("DELETE", "/api/series/"+ls.ID+"/follow", nil, &after); resp.StatusCode != 200 || after.Follow != nil || after.Books[0].Origin == nil {
+	if resp := e.json("DELETE", "/api/series/"+ls.ID+"/follows/nv/n1", nil, &after); resp.StatusCode != 200 || len(after.Follows) != 0 || after.Books[0].Origin == nil {
 		t.Fatalf("unfollow: %d %+v", resp.StatusCode, after)
 	}
 }

@@ -34,7 +34,7 @@ type Series struct {
 	HasCover     bool      `json:"hasCover"`
 	CoverVersion string    `json:"coverVersion"`
 	Books        []Book    `json:"books"`
-	Follow       *Follow   `json:"follow,omitempty"`
+	Follows      []Follow  `json:"follows"`
 	Progress     *Progress `json:"progress"`
 	ModTime      time.Time `json:"updatedAt"`
 
@@ -45,6 +45,9 @@ type Series struct {
 type Book struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+	// Type is novel or comic; unknown for an empty book of a series of
+	// unknown type.
+	Type  Kind   `json:"type"`
 	Units []Unit `json:"units"`
 	// Origin is the online source the book downloads from.
 	Origin *Origin `json:"origin,omitempty"`
@@ -71,7 +74,7 @@ type Summary struct {
 	Units        int              `json:"units"`
 	Progress     *ProgressSummary `json:"progress"`
 	Origins      []OriginRef      `json:"origins,omitempty"`
-	Follow       *Follow          `json:"follow,omitempty"`
+	Follows      []Follow         `json:"follows,omitempty"`
 	ModTime      time.Time        `json:"updatedAt"`
 }
 
@@ -99,7 +102,7 @@ func (s *Series) summary() Summary {
 		ModTime:      s.ModTime,
 	}
 	sum.Origins = s.Origins()
-	sum.Follow = s.Follow
+	sum.Follows = s.Follows
 	finished := 0
 	for _, b := range s.Books {
 		sum.Units += len(b.Units)
@@ -148,6 +151,30 @@ func (s *Series) FindUnit(bid, uid string) (*Book, *Unit) {
 	return nil, nil
 }
 
+// BookType returns the type of book bid, or unknown when there is none.
+func (s *Series) BookType(bid string) Kind {
+	if b := s.FindBook(bid); b != nil {
+		return b.Type
+	}
+	return KindUnknown
+}
+
+// HasType reports whether the series has a book of type k, or is of type k.
+func (s *Series) HasType(k Kind) bool {
+	return s.Type == k || s.Type == KindMixed && (k == KindNovel || k == KindComic)
+}
+
+// FollowOf returns how the series follows remote series id of source, or
+// nil when it does not.
+func (s *Series) FollowOf(source, id string) *Follow {
+	for i := range s.Follows {
+		if f := &s.Follows[i]; f.Source == source && f.ID == id {
+			return f
+		}
+	}
+	return nil
+}
+
 func (s *Series) FindBook(bid string) *Book {
 	for i := range s.Books {
 		if s.Books[i].ID == bid {
@@ -163,6 +190,9 @@ type UnitRef struct {
 	Unit      string `json:"unit"`
 	Title     string `json:"title"`
 	BookTitle string `json:"bookTitle"`
+	// Type is that of the book: the next unit of a series of novel and comic
+	// books may need the other reader.
+	Type Kind `json:"type"`
 }
 
 // Neighbors returns the units before and after (bid, uid) across books.
@@ -174,7 +204,7 @@ func (s *Series) Neighbors(bid, uid string) (prev, next *UnitRef) {
 			if b.ID == bid && u.ID == uid {
 				at = len(flat)
 			}
-			flat = append(flat, UnitRef{Book: b.ID, Unit: u.ID, Title: u.Title, BookTitle: b.Title})
+			flat = append(flat, UnitRef{Book: b.ID, Unit: u.ID, Title: u.Title, BookTitle: b.Title, Type: b.Type})
 		}
 	}
 	if at < 0 {
@@ -227,6 +257,7 @@ func (l *Library) readSeries(id string) (*Series, error) {
 	if ok, err := readJSON(l.root, join(id, seriesFile), &meta); err != nil {
 		slog.Warn("ignore invalid series.json", "series", id, "err", err)
 	} else if ok {
+		meta.migrateFollow()
 		s.meta = &meta
 	}
 	var progress Progress
@@ -261,7 +292,8 @@ func (l *Library) readSeries(id string) (*Series, error) {
 		}
 	}
 
-	s.Type = detectKind(s.meta, books)
+	kinds := bookKinds(s.meta, books)
+	s.Type = seriesKind(s.meta, kinds)
 	var order *Order
 	if s.meta != nil {
 		order = s.meta.Order
@@ -278,10 +310,10 @@ func (l *Library) readSeries(id string) (*Series, error) {
 	}
 	for _, bid := range applyOrder(bookIDs, orderBooks) {
 		rb := byID[bid]
-		book := Book{ID: bid, Title: DecodeName(bid), Units: []Unit{}}
+		book := Book{ID: bid, Title: DecodeName(bid), Type: kinds[bid], Units: []Unit{}}
 		var unitIDs []string
 		modes := map[string]string{}
-		switch s.Type {
+		switch book.Type {
 		case KindNovel:
 			for _, u := range rb.md {
 				unitIDs = append(unitIDs, u)
@@ -314,6 +346,7 @@ func (l *Library) readSeries(id string) (*Series, error) {
 	if s.Books == nil {
 		s.Books = []Book{}
 	}
+	s.Follows = []Follow{}
 
 	if s.meta != nil && s.meta.Origin != nil {
 		ids := make([]string, len(s.Books))
@@ -330,7 +363,7 @@ func (l *Library) readSeries(id string) (*Series, error) {
 		if cfi, err := l.root.Stat(join(id, s.cover)); err == nil {
 			s.CoverVersion = fmt.Sprintf("c%x", cfi.ModTime().UnixNano())
 		}
-	case s.Type == KindComic:
+	case s.HasType(KindComic):
 		if b, u := s.firstUnit(); u != nil {
 			s.HasCover = true
 			s.CoverVersion = "p-" + b.ID + "/" + u.ID
@@ -364,23 +397,69 @@ func (l *Library) readBook(rel, id string) (rawBook, error) {
 	return b, nil
 }
 
-// detectKind implements spec §2.1 rule 4. Markdown wins over directories
-// because novel books may hold an images/ directory.
-func detectKind(meta *Meta, books []rawBook) Kind {
-	if meta != nil && (meta.Type == KindNovel || meta.Type == KindComic) {
+// bookKinds tells the type of each book (spec §2.1 rule 4): the one
+// series.json gives it, else the one series.json gives the series, else the
+// one its contents show. Markdown wins over directories because novel books
+// may hold an images/ directory, which alone does not make a comic. A book
+// whose type is still unknown gets that of the other books when they are all
+// of one type.
+func bookKinds(meta *Meta, books []rawBook) map[string]Kind {
+	out := map[string]Kind{}
+	seen := map[Kind]bool{}
+	for _, b := range books {
+		k := KindUnknown
+		switch {
+		case meta != nil && known(meta.BookTypes[b.id]):
+			k = meta.BookTypes[b.id]
+		case meta != nil && known(meta.Type):
+			k = meta.Type
+		case len(b.md) > 0:
+			k = KindNovel
+		case len(b.cbz) > 0 || slices.ContainsFunc(b.dirs, func(d string) bool { return !strings.EqualFold(d, "images") }):
+			k = KindComic
+		}
+		out[b.id] = k
+		seen[k] = true
+	}
+	if seen[KindUnknown] && seen[KindNovel] != seen[KindComic] {
+		fill := KindNovel
+		if seen[KindComic] {
+			fill = KindComic
+		}
+		for id, k := range out {
+			if k == KindUnknown {
+				out[id] = fill
+			}
+		}
+	}
+	return out
+}
+
+// seriesKind is the type of a series of books of the given types: theirs
+// when they share one, mixed when they do not, and with no book of known
+// type the one series.json gives.
+func seriesKind(meta *Meta, kinds map[string]Kind) Kind {
+	novel, comic := false, false
+	for _, k := range kinds {
+		novel = novel || k == KindNovel
+		comic = comic || k == KindComic
+	}
+	switch {
+	case novel && comic:
+		return KindMixed
+	case novel:
+		return KindNovel
+	case comic:
+		return KindComic
+	case meta != nil && known(meta.Type):
 		return meta.Type
 	}
-	for _, b := range books {
-		if len(b.md) > 0 {
-			return KindNovel
-		}
-	}
-	for _, b := range books {
-		if len(b.cbz) > 0 || len(b.dirs) > 0 {
-			return KindComic
-		}
-	}
 	return KindUnknown
+}
+
+// known reports whether k is the type of a book.
+func known(k Kind) bool {
+	return k == KindNovel || k == KindComic
 }
 
 // applyOrder sorts names naturally, then moves the ones listed in order to
@@ -407,9 +486,12 @@ func applyOrder(names, order []string) []string {
 	return out
 }
 
-// firstUnit returns the first unit that is a file, or nil.
+// firstUnit returns the first unit of a comic book that is a file, or nil.
 func (s *Series) firstUnit() (*Book, *Unit) {
 	for i := range s.Books {
+		if s.Books[i].Type != KindComic {
+			continue
+		}
 		for j := range s.Books[i].Units {
 			if s.Books[i].Units[j].Mode != ModeOnline {
 				return &s.Books[i], &s.Books[i].Units[j]
@@ -431,7 +513,7 @@ func (s *Series) applyMeta(l *Library) {
 		for i := range s.Books {
 			s.Books[i].Origin = m.Origins[s.Books[i].ID]
 		}
-		s.Follow = m.Follow
+		s.Follows = append([]Follow{}, m.Follows...)
 		if strings.TrimSpace(m.Name) != "" {
 			s.Name = m.Name
 		}
@@ -441,12 +523,12 @@ func (s *Series) applyMeta(l *Library) {
 			s.Status = StatusCompleted
 		}
 		s.Summary = m.Summary
-		if s.Type == KindComic {
+		if s.HasType(KindComic) {
 			s.ViewMode, s.Direction = m.ViewMode, m.Direction
 		}
 		return
 	}
-	if s.Type != KindComic {
+	if !s.HasType(KindComic) {
 		return
 	}
 	b, u := s.firstUnit()

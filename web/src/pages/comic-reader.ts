@@ -342,6 +342,11 @@ export class LorekComicReader extends LitElement {
       return;
     }
     this.flush();
+    if (!this.remote && r.type === "novel") {
+      // the next book of the series is a novel
+      replaceRoute(href("read", "novel", this.sid, r.book, r.unit));
+      return;
+    }
     this.chapter = null;
     replaceRoute(this.chapterHref(r.book, r.unit) + (last ? "?page=last" : "?page=1"));
   }

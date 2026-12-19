@@ -55,14 +55,13 @@ func metaForWrite(s *Series) Meta {
 	if s.meta != nil {
 		m := *s.meta
 		m.Version = metaVersion
-		if m.Type == KindUnknown {
+		if m.Type == KindUnknown && known(s.Type) {
 			m.Type = s.Type
 		}
 		return m
 	}
-	return Meta{
+	m := Meta{
 		Version:   metaVersion,
-		Type:      s.Type,
 		Name:      s.Name,
 		Authors:   s.Authors,
 		Tags:      s.Tags,
@@ -71,6 +70,35 @@ func metaForWrite(s *Series) Meta {
 		ViewMode:  s.ViewMode,
 		Direction: s.Direction,
 		CreatedAt: now(),
+	}
+	// The books keep the types they were found to have.
+	switch {
+	case known(s.Type):
+		m.Type = s.Type
+	case s.Type == KindMixed:
+		m.BookTypes = map[string]Kind{}
+		for _, b := range s.Books {
+			if known(b.Type) {
+				m.BookTypes[b.ID] = b.Type
+			}
+		}
+	}
+	return m
+}
+
+// setBookType records that book bid is of type k in m.
+func setBookType(m *Meta, bid string, k Kind) {
+	m.BookTypes = maps.Clone(m.BookTypes)
+	if k == m.Type || !known(k) {
+		delete(m.BookTypes, bid)
+	} else {
+		if m.BookTypes == nil {
+			m.BookTypes = map[string]Kind{}
+		}
+		m.BookTypes[bid] = k
+	}
+	if len(m.BookTypes) == 0 {
+		m.BookTypes = nil
 	}
 }
 
@@ -331,19 +359,42 @@ func (l *Library) SetFinished(sid, bid, uid string, finished bool) (*Series, err
 
 // ---- books ----
 
-// CreateBook adds a book, also next to a "-" book.
-func (l *Library) CreateBook(sid, title string) (*Series, error) {
+// CreateBook adds a book of type kind, also next to a "-" book. An empty
+// kind is that of the series, which must then be novel or comic.
+func (l *Library) CreateBook(sid, title string, kind Kind) (*Series, error) {
 	bid, err := encode(title)
 	if err != nil {
 		return nil, err
 	}
 	unlock := l.lock(sid)
 	defer unlock()
-	if _, err := l.readSeries(sid); err != nil {
+	s, err := l.readSeries(sid)
+	if err != nil {
 		return nil, err
+	}
+	if kind == KindUnknown {
+		kind = s.Type
+	}
+	if !known(kind) {
+		return nil, invalid("unknown book type %q", kind)
 	}
 	if l.taken(sid, bid) {
 		return nil, exists(title)
+	}
+	// An empty book keeps its type only in series.json.
+	m := metaForWrite(s)
+	write := false
+	if m.Type == KindUnknown {
+		m.Type, write = kind, true
+	}
+	if kind != m.Type || m.BookTypes[bid] != "" {
+		setBookType(&m, bid, kind)
+		write = true
+	}
+	if write {
+		if err := l.writeMeta(sid, m); err != nil {
+			return nil, err
+		}
 	}
 	if err := l.root.Mkdir(join(sid, bid), 0o755); err != nil {
 		return nil, err
@@ -376,8 +427,12 @@ func (l *Library) RenameBook(sid, bid, title string) (*Series, error) {
 		return nil, err
 	}
 	l.pages.forget(join(sid, bid))
-	if s.meta != nil && (s.meta.Order != nil || s.meta.Origins[bid] != nil) {
+	if s.meta != nil && (s.meta.Order != nil || s.meta.Origins[bid] != nil || s.meta.BookTypes[bid] != "") {
 		m := metaForWrite(s)
+		if k, ok := m.BookTypes[bid]; ok {
+			setBookType(&m, bid, m.Type)
+			setBookType(&m, nid, k)
+		}
 		if m.Order != nil {
 			o := *m.Order
 			o.Books = replaceAll(o.Books, bid, nid)
@@ -429,10 +484,11 @@ func (l *Library) DeleteBook(sid, bid string) (*Series, error) {
 		return nil, err
 	}
 	l.pages.forget(join(sid, bid))
-	if s.meta != nil && s.meta.Origins[bid] != nil {
+	if s.meta != nil && (s.meta.Origins[bid] != nil || s.meta.BookTypes[bid] != "") {
 		m := metaForWrite(s)
 		m.Origins = maps.Clone(m.Origins)
 		delete(m.Origins, bid)
+		setBookType(&m, bid, m.Type)
 		if err := l.writeMeta(sid, m); err != nil {
 			return nil, err
 		}
@@ -447,10 +503,11 @@ func (l *Library) bookOf(sid, bid string, kind Kind) (*Series, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.FindBook(bid) == nil {
+	b := s.FindBook(bid)
+	if b == nil {
 		return nil, ErrNotFound
 	}
-	if kind != "" && s.Type != kind {
+	if kind != "" && b.Type != kind {
 		return nil, ErrWrongKind
 	}
 	return s, nil
@@ -563,6 +620,9 @@ func (l *Library) MoveUnit(sid, bid, uid, toBook, title string, kind Kind) (*Ser
 	}
 	if s.FindBook(toBook) == nil {
 		return nil, "", ErrNotFound
+	}
+	if s.BookType(toBook) != s.BookType(bid) {
+		return nil, "", ErrWrongKind
 	}
 	if title == "" {
 		title = UnitTitle(uid)

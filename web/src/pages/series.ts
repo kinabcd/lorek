@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import Sortable, { type SortableEvent } from "sortablejs";
 import * as api from "../api.ts";
-import type { Book, Series, Unit, UpdateInfo } from "../api.ts";
+import type { Book, Series, SeriesFollow, Unit, UpdateInfo } from "../api.ts";
 import { chooseDialog, confirmCheckDialog, confirmDialog, menuDialog, promptDialog } from "../components/dialog.ts";
 import { openRelink } from "../components/relink-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
@@ -17,10 +17,26 @@ import "../components/nav.ts";
 
 type UnitKind = "novel" | "comic";
 
-// readHref links to the reader of a unit.
+// readHref links to the reader of a unit; type is that of its book.
 export function readHref(s: { id: string; type: string }, book: string, unit: string, page = 0): string {
   const h = href("read", s.type, s.id, book, unit);
   return page > 0 ? `${h}?page=${page + 1}` : h;
+}
+
+// kindOf is the kind of the units of a book.
+function kindOf(b: Book): UnitKind {
+  return b.type === "comic" ? "comic" : "novel";
+}
+
+// unitWord counts the units of a book of kind k.
+function unitWord(k: UnitKind): string {
+  return k === "comic" ? "章" : "篇";
+}
+
+// followKey keys the update state of a followed online series in upds,
+// apart from the books.
+function followKey(f: { source: string; id: string }): string {
+  return `\u0000${f.source}/${f.id}`;
 }
 
 @customElement("lorek-series-page")
@@ -31,7 +47,8 @@ export class LorekSeriesPage extends LitElement {
   @state() accessor series: Series | null = null;
   @state() accessor error = "";
   @state() accessor manage = false;
-  // automatic update of the linked books, by book ID
+  // automatic update of the linked books, by book ID, and of the followed
+  // online series, by followKey
   @state() accessor upds: Record<string, UpdateInfo> = {};
   // book being checked
   @state() accessor checking = "";
@@ -94,6 +111,17 @@ export class LorekSeriesPage extends LitElement {
       }
       .link-src {
         margin-left: auto;
+      }
+      .kv dd.follows {
+        display: grid;
+        gap: 8px;
+        justify-items: start;
+      }
+      .frow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
       }
       .kv .chip {
         cursor: pointer;
@@ -350,7 +378,7 @@ export class LorekSeriesPage extends LitElement {
     try {
       this.series = await api.getSeries(this.sid);
       this.loadUpdates();
-      if (this.series.type === "comic" && !this.hasRemotes) api.listRemotes().then((r) => (this.hasRemotes = r.length > 0), () => {});
+      if (this.series.books.some((b) => b.type === "comic") && !this.hasRemotes) api.listRemotes().then((r) => (this.hasRemotes = r.length > 0), () => {});
       document.title = `${this.series.name} - Lorek`;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
@@ -359,12 +387,12 @@ export class LorekSeriesPage extends LitElement {
 
   private loadUpdates() {
     const sid = this.sid;
-    if (!this.series?.follow && !this.series?.books.some((b) => b.origin)) {
+    if (!this.series?.follows.length && !this.series?.books.some((b) => b.origin)) {
       this.upds = {};
       return;
     }
     api.getUpdates(sid).then(
-      (list) => sid === this.sid && (this.upds = Object.fromEntries(list.map((u) => [u.book, u]))),
+      (list) => sid === this.sid && (this.upds = Object.fromEntries(list.map((u) => [u.book || followKey(u), u]))),
       () => {},
     );
   }
@@ -396,20 +424,20 @@ export class LorekSeriesPage extends LitElement {
     this.showHidden = s;
   }
 
-  private async setFollowAuto(on: boolean) {
+  private async setFollowAuto(f: SeriesFollow, on: boolean) {
     try {
-      const u = await api.setFollowAuto(this.sid, on);
-      this.upds = { ...this.upds, "": u };
+      const u = await api.setFollowAuto(this.sid, f, on);
+      this.upds = { ...this.upds, [followKey(f)]: u };
     } catch (e) {
       showError(e);
     }
   }
 
-  private async checkFollow() {
-    this.checking = "\u0000series";
+  private async checkFollow(f: SeriesFollow) {
+    this.checking = followKey(f);
     try {
-      const r = await api.checkFollow(this.sid);
-      this.upds = { ...this.upds, "": r.info };
+      const r = await api.checkFollow(this.sid, f);
+      this.upds = { ...this.upds, [followKey(f)]: r.info };
       toast(r.new ? `找到 ${r.new} 個新章節，開始下載` : "沒有新卷或新章節");
     } catch (e) {
       showError(e);
@@ -419,19 +447,27 @@ export class LorekSeriesPage extends LitElement {
     }
   }
 
-  private async unfollow() {
-    const ok = await confirmDialog("停止追蹤", "來源之後新增的卷不再自動建立與下載。已連結的各卷仍會照各自的設定追新章。", { ok: "停止追蹤" });
+  private async unfollow(f: SeriesFollow) {
+    const ok = await confirmDialog("停止追蹤", "這部線上作品之後新增的卷不再自動建立與下載。已連結的各卷仍會照各自的設定追新章。", { ok: "停止追蹤" });
     if (!ok) return;
-    await this.run(() => api.unfollow(this.sid));
-    const { "": _, ...rest } = this.upds;
+    await this.run(() => api.unfollow(this.sid, f));
+    const { [followKey(f)]: _, ...rest } = this.upds;
     this.upds = rest;
   }
 
-  // renderFollow shows the series-wide link: a plain link outside manage
-  // mode, the controls in it.
-  private renderFollow(s: Series) {
-    const f = s.follow!;
-    const u = this.upds[""];
+  // renderFollows lists the followed online series; in manage mode with
+  // their controls.
+  private renderFollows(s: Series) {
+    if (!this.manage) return s.follows.map((f) => this.renderFollow(f));
+    if (!s.follows.length) return nothing;
+    return html`<dt>追蹤</dt>
+      <dd class="follows">${s.follows.map((f) => html`<div class="frow">${this.renderFollow(f)}</div>`)}</dd>`;
+  }
+
+  // renderFollow shows a followed online series: a plain link with its
+  // dt outside manage mode, the controls in it.
+  private renderFollow(f: SeriesFollow) {
+    const u = this.upds[followKey(f)];
     const gone = !!u && !u.sourceName;
     const name = u ? u.sourceName || `${f.source}（已移除）` : f.source;
     const link = gone
@@ -445,19 +481,16 @@ export class LorekSeriesPage extends LitElement {
     if (gone) note = "上游來源已從設定中移除，無法自動更新";
     else if (u?.error) note = `上次檢查失敗（${when(u.tried)}）：${u.error}`;
     else if (u?.checked) note = `上次檢查：${when(u.checked)}`;
-    return html`<dt>追蹤</dt>
-      <dd>
-        ${link}
+    return html`${link}
         ${u
           ? html`<div class="seg">
-                <button class=${u.auto ? "on" : ""} title="來源新增的卷自動建立並下載" @click=${() => !u.auto && this.setFollowAuto(true)}>追新卷</button>
-                <button class=${u.auto ? "" : "on"} @click=${() => u.auto && this.setFollowAuto(false)}>關閉</button>
+                <button class=${u.auto ? "on" : ""} title="來源新增的卷自動建立並下載" @click=${() => !u.auto && this.setFollowAuto(f, true)}>追新卷</button>
+                <button class=${u.auto ? "" : "on"} @click=${() => u.auto && this.setFollowAuto(f, false)}>關閉</button>
               </div>
-              <button class="btn sm" ?disabled=${!!this.checking || gone} @click=${this.checkFollow}>${this.checking === "\u0000series" ? "檢查中…" : "立即檢查"}</button>`
+              <button class="btn sm" ?disabled=${!!this.checking || gone} @click=${() => this.checkFollow(f)}>${this.checking === followKey(f) ? "檢查中…" : "立即檢查"}</button>`
           : ""}
-        <button class="btn sm ghost" @click=${this.unfollow}>停止追蹤</button>
-        ${note ? html`<div class="muted" style="font-size:12px">${note}</div>` : ""}
-      </dd>`;
+        <button class="btn sm ghost" @click=${() => this.unfollow(f)}>停止追蹤</button>
+        ${note ? html`<div class="muted" style="font-size:12px;flex-basis:100%">${note}</div>` : ""}`;
   }
 
   private async setAuto(b: Book, on: boolean) {
@@ -506,7 +539,7 @@ export class LorekSeriesPage extends LitElement {
     const o = b.origin!;
     const u = this.upds[b.id];
     if (u && !u.sourceName) {
-      return html`<span class="link-src muted" title=${this.series!.type === "comic" ? "上游來源已從設定中移除，請在管理模式更換來源" : "上游來源已從設定中移除"}>🔗 ${o.source}（已移除）</span>`;
+      return html`<span class="link-src muted" title=${b.type === "comic" ? "上游來源已從設定中移除，請在管理模式更換來源" : "上游來源已從設定中移除"}>🔗 ${o.source}（已移除）</span>`;
     }
     const name = u?.sourceName || o.source;
     return html`<a class="link link-src" href=${href("remote", o.source, "series", o.id)} title=${u?.error ? `上次檢查失敗：${u.error}` : ""}>
@@ -527,7 +560,7 @@ export class LorekSeriesPage extends LitElement {
     if (u?.next && !u.error) note += `，下次約 ${when(u.next)}`;
     else if (u?.next) note += `；下次約 ${when(u.next)}`;
     else if (u?.auto && u.hours === 0) note += "（設定中已關閉自動檢查）";
-    if (gone) note = this.series!.type === "comic" ? "上游來源已從設定中移除，無法自動更新，請按「更換來源」改用其他來源" : "上游來源已從設定中移除，無法自動更新";
+    if (gone) note = b.type === "comic" ? "上游來源已從設定中移除，無法自動更新，請按「更換來源」改用其他來源" : "上游來源已從設定中移除，無法自動更新";
     return html`<div class="origin">
       <span class="src">🔗
         ${gone ? html`<span class="muted">${name}</span>` : html`<a class="link" href=${href("remote", o.source, "series", o.id)}>${name}・線上章節</a>`}
@@ -541,7 +574,7 @@ export class LorekSeriesPage extends LitElement {
         : ""}
       <span class="note ${u?.error || gone ? "err" : ""}">${note}</span>
       <span class="grow"></span>
-      ${this.series!.type === "comic" ? html`<button class="btn sm ${gone ? "primary" : ""}" @click=${() => this.relink(b)}>更換來源</button>` : ""}
+      ${b.type === "comic" ? html`<button class="btn sm ${gone ? "primary" : ""}" @click=${() => this.relink(b)}>更換來源</button>` : ""}
       <button class="btn sm ghost" @click=${() => this.unlink(b)}>解除</button>
     </div>`;
   }
@@ -562,10 +595,6 @@ export class LorekSeriesPage extends LitElement {
     } finally {
       this.busy = false;
     }
-  }
-
-  private get kind(): UnitKind {
-    return this.series?.type === "comic" ? "comic" : "novel";
   }
 
   // ---- drag and drop ----
@@ -591,8 +620,9 @@ export class LorekSeriesPage extends LitElement {
           group: "units",
           handle: ".grip",
           draggable: ".unit",
-          // an online unit belongs to the source of its book
-          onMove: (e) => !(e.dragged.dataset["online"] && e.to !== e.from),
+          // an online unit belongs to the source of its book, and units stay
+          // in books of their type
+          onMove: (e) => !(e.dragged.dataset["online"] && e.to !== e.from) && e.to.dataset["kind"] === e.from.dataset["kind"],
           onEnd: (e) => this.onDrop(e),
         }),
       );
@@ -619,7 +649,7 @@ export class LorekSeriesPage extends LitElement {
     }
     await this.run(async () => {
       if (from && to && uid && from !== to) {
-        const r = await api.moveUnit(this.kind, s.id, from, uid, "", to);
+        const r = await api.moveUnit(kindOf(s.books.find((b) => b.id === from)!), s.id, from, uid, "", to);
         order.units[to] = order.units[to]!.map((u) => (u === uid ? r.unit : u));
       }
       return api.saveOrder(s.id, order);
@@ -654,8 +684,15 @@ export class LorekSeriesPage extends LitElement {
   }
 
   private async addBook() {
-    const name = await promptDialog("新增本", "本的名稱", "", "例如「第一卷」。");
-    if (name) await this.run(() => api.createBook(this.sid, name));
+    const s = this.series!;
+    const kinds = [
+      { value: "novel", label: "小說" },
+      { value: "comic", label: "漫畫" },
+    ];
+    const type = await chooseDialog("新增本", "類型", kinds, s.type === "comic" ? "comic" : s.type === "novel" ? "novel" : "");
+    if (type !== "novel" && type !== "comic") return;
+    const name = await promptDialog("新增本", "本的名稱", "", type === "comic" && s.type === "novel" ? "例如「漫畫版」。加入漫畫的本後，這個系列會同時有小說與漫畫。" : "例如「第一卷」。");
+    if (name) await this.run(() => api.createBook(this.sid, name, type));
   }
 
   private async renameBook(b: Book) {
@@ -723,32 +760,32 @@ export class LorekSeriesPage extends LitElement {
 
   private async renameUnit(b: Book, u: Unit) {
     const title = await promptDialog("改名", "標題", u.title);
-    if (title && title !== u.title) await this.run(async () => (await api.moveUnit(this.kind, this.sid, b.id, u.id, title, b.id)).series);
+    if (title && title !== u.title) await this.run(async () => (await api.moveUnit(kindOf(b), this.sid, b.id, u.id, title, b.id)).series);
   }
 
   private async moveUnit(b: Book, u: Unit) {
-    const books = this.series!.books;
+    const books = this.series!.books.filter((x) => x.type === b.type);
     const to = await chooseDialog(`移動「${u.title}」`, "移到", books.map((x) => ({ value: x.id, label: x.title })), b.id);
-    if (to && to !== b.id) await this.run(async () => (await api.moveUnit(this.kind, this.sid, b.id, u.id, "", to)).series);
+    if (to && to !== b.id) await this.run(async () => (await api.moveUnit(kindOf(b), this.sid, b.id, u.id, "", to)).series);
   }
 
   private async deleteUnit(b: Book, u: Unit) {
-    const what = this.kind === "comic" ? "這一章的所有頁面會一起刪除。" : "這一篇會被刪除。";
+    const what = kindOf(b) === "comic" ? "這一章的所有頁面會一起刪除。" : "這一篇會被刪除。";
     const msg = what + "刪除後無法復原。";
     const opts = { ok: "刪除", danger: true };
     // A unit downloaded from the linked source can be hidden there too, so
     // that it is not offered again.
     if (Object.values(b.origin?.units ?? {}).includes(u.id)) {
       const r = await confirmCheckDialog(`刪除「${u.title}」？`, msg, { label: "同時隱藏線上章節（不再列出，也不會自動下載）", checked: false }, opts);
-      if (r) await this.run(() => api.deleteUnit(this.kind, this.sid, b.id, u.id, r.checked));
+      if (r) await this.run(() => api.deleteUnit(kindOf(b), this.sid, b.id, u.id, r.checked));
       return;
     }
     const ok = await confirmDialog(`刪除「${u.title}」？`, msg, opts);
-    if (ok) await this.run(() => api.deleteUnit(this.kind, this.sid, b.id, u.id));
+    if (ok) await this.run(() => api.deleteUnit(kindOf(b), this.sid, b.id, u.id));
   }
 
   private editHref(b: Book, u: Unit): string {
-    return href("edit", this.kind, this.sid, b.id, u.id);
+    return href("edit", kindOf(b), this.sid, b.id, u.id);
   }
 
   private unitMenu(b: Book, u: Unit) {
@@ -762,9 +799,9 @@ export class LorekSeriesPage extends LitElement {
     }
     menuDialog(u.title, [
       { label: u.finished ? "標為未讀" : "標為已讀", run: () => this.toggleFinished(b, u) },
-      { label: this.kind === "comic" ? "編輯頁面" : "編輯內容", run: () => (location.hash = this.editHref(b, u)) },
+      { label: kindOf(b) === "comic" ? "編輯頁面" : "編輯內容", run: () => (location.hash = this.editHref(b, u)) },
       { label: "改名", run: () => this.renameUnit(b, u) },
-      ...(this.series!.books.length > 1 ? [{ label: "移到其他本", run: () => this.moveUnit(b, u) }] : []),
+      ...(this.sameKind(b) > 1 ? [{ label: "移到其他本", run: () => this.moveUnit(b, u) }] : []),
       { label: "刪除", danger: true, run: () => this.deleteUnit(b, u) },
     ]);
   }
@@ -784,6 +821,11 @@ export class LorekSeriesPage extends LitElement {
     );
   }
 
+  // sameKind counts the books of the type of b, b included.
+  private sameKind(b: Book): number {
+    return this.series!.books.filter((x) => x.type === b.type).length;
+  }
+
   // ---- rendering ----
 
   private renderUnit(s: Series, b: Book, u: Unit) {
@@ -791,10 +833,10 @@ export class LorekSeriesPage extends LitElement {
     const cur = p?.book === b.id && p?.unit === u.id;
     const online = u.mode === "online";
     const cls = `unit ${cur ? "cur" : u.finished ? "read" : ""} ${online ? "online" : ""}`;
-    const extra = cur && !u.finished ? (s.type === "comic" ? `p.${(p?.page ?? 0) + 1}` : p?.position ? `${Math.round(p.position * 100)}%` : "") : "";
+    const extra = cur && !u.finished ? (b.type === "comic" ? `p.${(p?.page ?? 0) + 1}` : p?.position ? `${Math.round(p.position * 100)}%` : "") : "";
     const cloud = online ? html`<span class="cloud" title="未下載，從線上來源閱讀">☁</span>` : "";
     if (!this.manage) {
-      return html`<a class=${cls} href=${readHref(s, b.id, u.id, cur ? p!.page : 0)} title=${online ? `${u.title}（未下載，線上閱讀）` : u.title}>
+      return html`<a class=${cls} href=${readHref({ id: s.id, type: kindOf(b) }, b.id, u.id, cur ? p!.page : 0)} title=${online ? `${u.title}（未下載，線上閱讀）` : u.title}>
         ${cloud}<span class="t">${cur ? "▶ " : ""}${u.title}</span>${u.finished ? "✓" : extra}
       </a>`;
     }
@@ -817,9 +859,9 @@ export class LorekSeriesPage extends LitElement {
       <button class="btn sm ghost m-only" @click=${() => this.unitMenu(b, u)}>⋯</button>
       <span class="ops d-only">
         <button class="btn sm ghost" @click=${() => this.toggleFinished(b, u)}>${u.finished ? "未讀" : "已讀"}</button>
-        <a class="btn sm ghost" href=${this.editHref(b, u)}>${this.kind === "comic" ? "編輯頁面" : "編輯"}</a>
+        <a class="btn sm ghost" href=${this.editHref(b, u)}>${kindOf(b) === "comic" ? "編輯頁面" : "編輯"}</a>
         <button class="btn sm ghost" @click=${() => this.renameUnit(b, u)}>改名</button>
-        ${s.books.length > 1 ? html`<button class="btn sm ghost" @click=${() => this.moveUnit(b, u)}>移動</button>` : ""}
+        ${this.sameKind(b) > 1 ? html`<button class="btn sm ghost" @click=${() => this.moveUnit(b, u)}>移動</button>` : ""}
         <button class="btn sm ghost danger" @click=${() => this.deleteUnit(b, u)}>刪除</button>
       </span>
     </div>`;
@@ -833,7 +875,7 @@ export class LorekSeriesPage extends LitElement {
     if (!list.length) return "";
     const open = this.showHidden.has(b.id);
     return html`<div class="hidden-row">
-        <button @click=${() => this.toggleShowHidden(b)}>${open ? "▾" : "▸"} 已隱藏 ${list.length} ${this.series!.type === "comic" ? "章" : "篇"}</button>
+        <button @click=${() => this.toggleShowHidden(b)}>${open ? "▾" : "▸"} 已隱藏 ${list.length} ${unitWord(kindOf(b))}</button>
       </div>
       ${open
         ? list.map(
@@ -848,7 +890,7 @@ export class LorekSeriesPage extends LitElement {
   private renderBook(s: Series, b: Book) {
     const done = b.units.filter((u) => u.finished).length;
     const total = b.units.length;
-    const word = s.type === "comic" ? "章" : "篇";
+    const word = unitWord(kindOf(b));
     const online = b.units.filter((u) => u.mode === "online").length;
     let stat = total === 0 ? "空" : done === total ? `${total} ${word}・已讀完` : done ? `${total} ${word}・${done} / ${total}` : `${total} ${word}`;
     if (online) stat += `・${online} ${word}未下載`;
@@ -860,19 +902,20 @@ export class LorekSeriesPage extends LitElement {
         ${single && s.books.length === 1
           ? m
             ? html`<h3 class="muted" style="font-weight:400">（單本系列，本名為 <code>-</code>）</h3>`
-            : html`<h3>${s.type === "comic" ? "章節" : "目錄"}</h3>`
+            : html`<h3>${b.type === "comic" ? "章節" : "目錄"}</h3>`
           : single
             ? html`<h3>-<span class="muted" style="font-weight:400">（未命名）</span></h3>`
             : html`<h3>${b.title}</h3>`}
+        ${s.type === "mixed" ? html`<span class="badge kind">${b.type === "comic" ? "漫畫" : b.type === "novel" ? "小說" : "未知"}</span>` : ""}
         <span class="muted">${stat}</span>
         ${m
           ? html`<span class="wraprow">
-              ${s.type === "novel"
+              ${b.type === "novel"
                 ? html`<button class="btn sm" @click=${() => this.newArticle(b)}>＋ 新增篇</button>
                     <button class="btn sm" @click=${() => this.importArticles(b)}>匯入 md/txt</button>`
                 : html`<button class="btn sm" @click=${() => this.uploadCBZ(b)}>↑ 上傳 cbz</button>
                     <button class="btn sm" @click=${() => this.uploadImages(b)}>上傳圖片建立新章</button>`}
-              ${!b.origin && s.type === "comic" && this.hasRemotes
+              ${!b.origin && b.type === "comic" && this.hasRemotes
                 ? html`<button class="btn sm" @click=${() => this.relink(b)}>🔗 連結線上來源</button>`
                 : ""}
               <button class="btn sm" @click=${() => this.renameBook(b)}>${single ? "改名為…" : "改名"}</button>
@@ -882,7 +925,7 @@ export class LorekSeriesPage extends LitElement {
         ${b.origin && !m ? this.renderOriginLink(b) : ""}
       </div>
       ${b.origin && m ? this.renderOrigin(b) : ""}
-      <div class="units" data-book=${b.id}>${b.units.map((u) => this.renderUnit(s, b, u))}</div>
+      <div class="units" data-book=${b.id} data-kind=${b.type}>${b.units.map((u) => this.renderUnit(s, b, u))}</div>
       ${m && b.origin ? this.renderHidden(b) : ""}
     </div>`;
   }
@@ -893,13 +936,13 @@ export class LorekSeriesPage extends LitElement {
     const p = s.progress;
     const cur = p && s.books.find((b) => b.id === p.book)?.units.find((u) => u.id === p.unit);
     if (!cur || !p) {
-      return html`<div class="actions"><a class="btn primary" href=${readHref(s, first.id, first.units[0]!.id)}>▶ 開始閱讀</a></div>`;
+      return html`<div class="actions"><a class="btn primary" href=${readHref({ id: s.id, type: kindOf(first) }, first.id, first.units[0]!.id)}>▶ 開始閱讀</a></div>`;
     }
     const book = s.books.find((b) => b.id === p.book)!;
-    const label = `${s.books.length > 1 ? book.title + " " : ""}${cur.title}${s.type === "comic" && p.page > 0 ? ` p.${p.page + 1}` : ""}`;
+    const label = `${s.books.length > 1 ? book.title + " " : ""}${cur.title}${book.type === "comic" && p.page > 0 ? ` p.${p.page + 1}` : ""}`;
     return html`<div class="actions">
-      <a class="btn primary" href=${readHref(s, p.book, p.unit, p.page)}><span>▶ 繼續閱讀：${label}</span></a>
-      <a class="btn" href=${readHref(s, first.id, first.units[0]!.id)}>從頭開始</a>
+      <a class="btn primary" href=${readHref({ id: s.id, type: kindOf(book) }, p.book, p.unit, book.type === "comic" ? p.page : 0)}><span>▶ 繼續閱讀：${label}</span></a>
+      <a class="btn" href=${readHref({ id: s.id, type: kindOf(first) }, first.id, first.units[0]!.id)}>從頭開始</a>
     </div>`;
   }
 
@@ -911,7 +954,8 @@ export class LorekSeriesPage extends LitElement {
     const s = this.series;
     if (!s) return html`<div class="topbar"><lorek-nav .crumbs=${[{ label: "書架", href: "#/" }]}></lorek-nav></div><div class="spinner">載入中…</div>`;
     const units = s.books.reduce((n, b) => n + b.units.length, 0);
-    const kindLabel = s.type === "comic" ? "漫畫" : s.type === "novel" ? "小說" : "空系列";
+    const kindLabel = s.type === "comic" ? "漫畫" : s.type === "novel" ? "小說" : s.type === "mixed" ? "小說＋漫畫" : "空系列";
+    const unitsLabel = s.type === "comic" ? "章" : s.type === "novel" ? "篇" : "個單元";
     const m = this.manage;
     return html`<div class="topbar">
         <lorek-nav .crumbs=${[{ label: "書架", href: "#/" }, { label: s.name }]}></lorek-nav>
@@ -939,9 +983,9 @@ export class LorekSeriesPage extends LitElement {
               <dd>
                 <span class="badge ${s.status}">${s.status === "completed" ? "完結" : "連載"}</span>
                 <span class="badge kind">${kindLabel}</span>
-                <span class="muted">${s.books.length} 本・${units} ${s.type === "comic" ? "章" : "篇"}</span>
+                <span class="muted">${s.books.length} 本・${units} ${unitsLabel}</span>
               </dd>
-              ${s.type === "comic" && m
+              ${(s.type === "comic" || s.type === "mixed") && m
                 ? html`<dt>瀏覽</dt>
                     <dd>
                       <div class="seg">
@@ -958,7 +1002,7 @@ export class LorekSeriesPage extends LitElement {
                       </div>
                     </dd>`
                 : ""}
-              ${s.follow ? this.renderFollow(s) : ""}
+              ${this.renderFollows(s)}
             </dl>
             ${s.summary
               ? html`<p class="summary" @click=${(e: Event) => (e.currentTarget as HTMLElement).classList.toggle("open")}>${s.summary}</p>`
@@ -976,8 +1020,8 @@ export class LorekSeriesPage extends LitElement {
             </div>`
           : ""}
         ${!s.type ? html`<div class="empty">這個資料夾裡還沒有內容。</div>` : ""}
-        ${s.type && !s.books.length && s.follow
-          ? html`<div class="empty">還沒有下載任何章節。到 <a class="link" href=${href("remote", s.follow.source, "series", s.follow.id)}>線上作品頁</a> 挑選章節下載後，該卷就會出現在這裡。</div>`
+        ${s.type && !s.books.length && s.follows[0]
+          ? html`<div class="empty">還沒有下載任何章節。到 <a class="link" href=${href("remote", s.follows[0].source, "series", s.follows[0].id)}>線上作品頁</a> 挑選章節下載後，該卷就會出現在這裡。</div>`
           : ""}
         ${keyed(this.gen, html`<div class="books">${s.books.map((b) => this.renderBook(s, b))}</div>`)}
       </div>`;

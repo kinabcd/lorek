@@ -396,7 +396,9 @@ export class LorekNovelReader extends LitElement {
   }
 
   private unitHref(r: UnitRef): string {
-    return this.remote ? href("remote", this.remote, "novel", this.sid, r.unit) : href("read", "novel", this.sid, r.book, r.unit);
+    if (this.remote) return href("remote", this.remote, "novel", this.sid, r.unit);
+    // in a series of novel and comic books, the unit may be a comic chapter
+    return href("read", r.type === "comic" ? "comic" : "novel", this.sid, r.book, r.unit);
   }
 
   // backHref is the table of contents: the series page.

@@ -340,14 +340,14 @@ export class LorekShelf extends LitElement {
       <div class="title" title=${s.name}>${s.name}</div>
       <div class="meta">
         <span class="badge ${s.status}">${s.status === "completed" ? "完結" : "連載"}</span>
-        <span class="badge kind">${s.type === "comic" ? "漫畫" : s.type === "novel" ? "小說" : "空"}</span>
+        <span class="badge kind">${s.type === "comic" ? "漫畫" : s.type === "novel" ? "小說" : s.type === "mixed" ? "小說＋漫畫" : "空"}</span>
         <span class="where">${where}</span>
       </div>
     </a>`;
   }
 
   private kindSeg(base: Summary[]) {
-    const count = (k: Kind) => base.filter((s) => !k || s.type === k).length;
+    const count = (k: Kind) => base.filter((s) => !k || s.type === k || s.type === "mixed").length;
     const opts: [Kind, string][] = [["", "全部"], ["novel", "小說"], ["comic", "漫畫"]];
     return html`<div class="seg">
       ${opts.map(
@@ -417,7 +417,7 @@ export class LorekShelf extends LitElement {
     const all = this.list;
     const f = this.filters;
     const base = (all ?? []).filter((s) => this.passes(s, f));
-    const shown = this.sorted(base.filter((s) => !f.kind || s.type === f.kind));
+    const shown = this.sorted(base.filter((s) => !f.kind || s.type === f.kind || s.type === "mixed"));
     // only the tags of the series still shown, so each one narrows the list further
     const tags = this.tags(shown);
     const tagLimit = 12;

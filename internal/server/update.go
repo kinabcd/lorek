@@ -70,7 +70,7 @@ func (s *Server) checkDue(ctx context.Context, force bool) {
 		// together.
 		type key struct{ source, id string }
 		var linked []key
-		if f := sum.Follow; f != nil {
+		for _, f := range sum.Follows {
 			linked = append(linked, key{f.Source, f.ID})
 		}
 		for _, ref := range sum.Origins {
@@ -87,7 +87,8 @@ func (s *Server) checkDue(ctx context.Context, force bool) {
 				continue
 			}
 			auto := func(b *library.Book) bool { return !b.Origin.NoAutoUpdate }
-			volumes := follows(ls, k.source, k.id) && !ls.Follow.NoAutoUpdate
+			f := ls.FollowOf(k.source, k.id)
+			volumes := f != nil && !f.NoAutoUpdate
 			if !volumes && !slices.ContainsFunc(linkedBooks(ls, k.source, k.id), auto) {
 				continue
 			}
@@ -115,8 +116,7 @@ func (s *Server) checkDue(ctx context.Context, force bool) {
 
 // follows reports whether series ls follows remote series id.
 func follows(ls *library.Series, source, id string) bool {
-	f := ls.Follow
-	return f != nil && f.Source == source && f.ID == id
+	return ls.FollowOf(source, id) != nil
 }
 
 // linkedBooks lists the books of ls linked to remote series id.
@@ -188,7 +188,7 @@ func (s *Server) checkOrigin(ctx context.Context, rm *remote, ls *library.Series
 						fresh = append(fresh, u)
 					}
 				}
-			case volumes && ls.Type == library.KindNovel:
+			case volumes && d.Kind == source.KindNovel:
 				// A volume is new when none of its chapters was known.
 				if slices.ContainsFunc(b.Units, func(u source.Unit) bool { return slices.Contains(st.Known, u.ID) }) {
 					continue
@@ -322,8 +322,8 @@ func (s *Server) getUpdates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := []updateInfo{}
-	if ls.Follow != nil {
-		out = append(out, s.followInfo(ls.Follow))
+	for i := range ls.Follows {
+		out = append(out, s.followInfo(&ls.Follows[i]))
 	}
 	for i := range ls.Books {
 		if ls.Books[i].Origin != nil {
@@ -399,7 +399,8 @@ func (s *Server) checkNow(w http.ResponseWriter, r *http.Request) {
 	}{res, s.updateInfo(b)})
 }
 
-// putFollow turns the check for new volumes of a series on or off.
+// putFollow turns the check for new volumes of one remote series a series
+// follows on or off.
 func (s *Server) putFollow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Auto bool `json:"auto"`
@@ -407,25 +408,26 @@ func (s *Server) putFollow(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ls, err := s.lib.SetFollowAuto(r.PathValue("sid"), req.Auto)
+	src, id := r.PathValue("source"), r.PathValue("id")
+	ls, err := s.lib.SetFollowAuto(r.PathValue("sid"), src, id, req.Auto)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.followInfo(ls.Follow))
+	writeJSON(w, http.StatusOK, s.followInfo(ls.FollowOf(src, id)))
 }
 
-// checkFollow checks a series right away: new volumes, and new chapters of
-// every book linked to the same remote series.
+// checkFollow checks a remote series a series follows right away: new
+// volumes, and new chapters of every book linked to it.
 func (s *Server) checkFollow(w http.ResponseWriter, r *http.Request) {
 	ls, err := s.lib.Series(r.PathValue("sid"))
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	f := ls.Follow
+	f := ls.FollowOf(r.PathValue("source"), r.PathValue("id"))
 	if f == nil {
-		writeError(w, http.StatusNotFound, "這個系列沒有追蹤線上作品")
+		writeError(w, http.StatusNotFound, "這個系列沒有追蹤這部線上作品")
 		return
 	}
 	rm, ok := s.remote(f.Source)
@@ -452,7 +454,7 @@ func (s *Server) checkFollow(w http.ResponseWriter, r *http.Request) {
 // unfollow stops a series from following a remote series; its books keep
 // their own links.
 func (s *Server) unfollow(w http.ResponseWriter, r *http.Request) {
-	ls, err := s.lib.SetFollow(r.PathValue("sid"), nil)
+	ls, err := s.lib.Unfollow(r.PathValue("sid"), r.PathValue("source"), r.PathValue("id"))
 	if err != nil {
 		fail(w, err)
 		return
@@ -476,7 +478,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/series/{sid}/books/{bid}/origin", s.relink)
 	mux.HandleFunc("DELETE /api/series/{sid}/books/{bid}/origin", s.unlink)
 	mux.HandleFunc("POST /api/updates", s.checkAll)
-	mux.HandleFunc("PUT /api/series/{sid}/follow", s.putFollow)
-	mux.HandleFunc("POST /api/series/{sid}/follow", s.checkFollow)
-	mux.HandleFunc("DELETE /api/series/{sid}/follow", s.unfollow)
+	mux.HandleFunc("PUT /api/series/{sid}/follows/{source}/{id}", s.putFollow)
+	mux.HandleFunc("POST /api/series/{sid}/follows/{source}/{id}", s.checkFollow)
+	mux.HandleFunc("DELETE /api/series/{sid}/follows/{source}/{id}", s.unfollow)
 }

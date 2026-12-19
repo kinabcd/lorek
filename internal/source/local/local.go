@@ -139,11 +139,12 @@ func (s *Source) OpenPage(ctx context.Context, sid, bid, uid string, index int) 
 }
 
 // kind checks the series type from the index, so a novel unit is never read
-// as a comic or the other way round.
+// as a comic or the other way round. In a series of both, the library tells
+// the units apart by their files.
 func (s *Source) kind(sid string, want library.Kind) error {
 	for _, sum := range s.lib.List() {
 		if sum.ID == sid {
-			if sum.Type != want {
+			if sum.Type != want && sum.Type != library.KindMixed {
 				return source.ErrWrongKind
 			}
 			return nil

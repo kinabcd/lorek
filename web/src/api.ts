@@ -2,6 +2,8 @@
 // that may contain %XX escapes (spec §2.3), so every segment is encoded.
 
 export type Kind = "novel" | "comic" | "";
+// SeriesKind is mixed for a series of both novel and comic books.
+export type SeriesKind = Kind | "mixed";
 export type Status = "ongoing" | "completed";
 export type ViewMode = "single" | "webtoon";
 export type Direction = "ltr" | "rtl";
@@ -18,7 +20,7 @@ export interface ProgressSummary {
 
 export interface Summary {
   id: string;
-  type: Kind;
+  type: SeriesKind;
   name: string;
   authors: string[];
   tags: string[];
@@ -30,6 +32,7 @@ export interface Summary {
   progress: ProgressSummary | null;
   // books downloading from online sources
   origins?: { book: string; source: string; id: string }[];
+  follows?: SeriesFollow[];
   updatedAt: string;
 }
 
@@ -44,6 +47,7 @@ export interface Unit {
 export interface Book {
   id: string;
   title: string;
+  type: Kind;
   units: Unit[];
   // the online source the book downloads from (spec §8)
   origin?: BookOrigin;
@@ -73,7 +77,7 @@ export interface Progress {
 
 export interface Series {
   id: string;
-  type: Kind;
+  type: SeriesKind;
   name: string;
   authors: string[];
   tags: string[];
@@ -85,8 +89,8 @@ export interface Series {
   hasCover: boolean;
   coverVersion: string;
   books: Book[];
-  // follow links the series to an online series for the volumes it adds.
-  follow?: SeriesFollow;
+  // follows link the series to online series for the volumes they add.
+  follows: SeriesFollow[];
   progress: Progress | null;
   updatedAt: string;
 }
@@ -112,6 +116,8 @@ export interface UnitRef {
   unit: string;
   title: string;
   bookTitle: string;
+  // the type of the book; "" for online series
+  type?: Kind;
 }
 
 export interface Article {
@@ -324,7 +330,9 @@ export const setFinished = (sid: string, book: string, unit: string, finished: b
 
 // ---- books ----
 
-export const createBook = (sid: string, name: string) => json<Series>("POST", `/api/series/${path(sid)}/books`, { name });
+// createBook adds a book of type, or else of the type of the series.
+export const createBook = (sid: string, name: string, type: Kind = "") =>
+  json<Series>("POST", `/api/series/${path(sid)}/books`, { name, type });
 export const renameBook = (sid: string, bid: string, name: string) =>
   json<Series>("PATCH", `/api/series/${path(sid, "books", bid)}`, { name });
 export const deleteBook = (sid: string, bid: string) => json<Series>("DELETE", `/api/series/${path(sid, "books", bid)}`);
@@ -642,10 +650,11 @@ export const setHidden = (sid: string, bid: string, chapters: string[], hidden: 
 export const checkAllUpdates = () => json<void>("POST", "/api/updates");
 
 // The series-wide link: new volumes of the online series become books.
-const fpath = (sid: string) => `/api/series/${path(sid)}/follow`;
-export const setFollowAuto = (sid: string, auto: boolean) => json<UpdateInfo>("PUT", fpath(sid), { auto });
-export const checkFollow = (sid: string) => json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", fpath(sid));
-export const unfollow = (sid: string) => json<Series>("DELETE", fpath(sid));
+const fpath = (sid: string, f: SeriesFollow) => `/api/series/${path(sid, "follows", f.source, f.id)}`;
+export const setFollowAuto = (sid: string, f: SeriesFollow, auto: boolean) => json<UpdateInfo>("PUT", fpath(sid, f), { auto });
+export const checkFollow = (sid: string, f: SeriesFollow) =>
+  json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", fpath(sid, f));
+export const unfollow = (sid: string, f: SeriesFollow) => json<Series>("DELETE", fpath(sid, f));
 
 export interface RelinkResult {
   matched: number;

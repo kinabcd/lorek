@@ -82,7 +82,7 @@ func TestBookOrigins(t *testing.T) {
 	if _, err := l.RenameBook(s.ID, "-", "本篇"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.CreateBook(s.ID, "外傳"); err != nil {
+	if _, err := l.CreateBook(s.ID, "外傳", ""); err != nil {
 		t.Fatal(err)
 	}
 	l.Link(s.ID, "本篇", "home", "1", "", nil)
@@ -160,7 +160,7 @@ func TestImportArticle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.CreateBook(s.ID, "第一卷"); err != nil {
+	if _, err := l.CreateBook(s.ID, "第一卷", ""); err != nil {
 		t.Fatal(err)
 	}
 	md := "# 序\n\n![](img.example/a.jpg)\n\n文字\n\n![](img.example/a.jpg)\n"
@@ -208,28 +208,51 @@ func TestImportArticle(t *testing.T) {
 }
 
 func TestFollow(t *testing.T) {
-	_, l := sampleLibrary(t)
+	dir, l := sampleLibrary(t)
 	s, err := l.CreateSeries("追蹤", KindNovel, EditableMeta{Name: "追蹤"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.SetFollowAuto(s.ID, false); !errors.Is(err, ErrInvalid) {
+	if _, err := l.SetFollowAuto(s.ID, "home", "9", false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("auto without follow: %v", err)
 	}
-	if ser, err := l.SetFollow(s.ID, &Follow{Source: "home", ID: "9"}); err != nil || ser.Follow == nil || ser.Follow.ID != "9" {
-		t.Fatalf("SetFollow = %+v, %v", ser, err)
+	if ser, err := l.Follow(s.ID, Follow{Source: "home", ID: "9"}); err != nil || len(ser.Follows) != 1 || ser.Follows[0].ID != "9" {
+		t.Fatalf("Follow = %+v, %v", ser, err)
 	}
-	if sid, bid := l.FindOrigin("home", "9"); sid != s.ID || bid != "" {
+	if ser, err := l.Follow(s.ID, Follow{Source: "away", ID: "3", NoAutoUpdate: true}); err != nil || len(ser.Follows) != 2 {
+		t.Fatalf("second Follow = %+v, %v", ser, err)
+	}
+	if sid, bid := l.FindOrigin("away", "3"); sid != s.ID || bid != "" {
 		t.Fatalf("FindOrigin = %q %q", sid, bid)
 	}
-	if ser, err := l.SetFollowAuto(s.ID, false); err != nil || !ser.Follow.NoAutoUpdate {
+	if ser, err := l.SetFollowAuto(s.ID, "home", "9", false); err != nil || !ser.FollowOf("home", "9").NoAutoUpdate || !ser.FollowOf("away", "3").NoAutoUpdate {
 		t.Fatalf("auto off: %+v %v", ser, err)
 	}
-	if ser, err := l.SetFollow(s.ID, nil); err != nil || ser.Follow != nil {
+	if ser, err := l.Unfollow(s.ID, "home", "9"); err != nil || len(ser.Follows) != 1 || ser.FollowOf("away", "3") == nil {
 		t.Fatalf("unfollow: %+v %v", ser, err)
 	}
 	if sid, _ := l.FindOrigin("home", "9"); sid != "" {
 		t.Fatalf("FindOrigin after unfollow = %q", sid)
+	}
+	if _, err := l.Unfollow(s.ID, "home", "9"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unfollow twice: %v", err)
+	}
+
+	// The single follow of older files is read as one of the list.
+	old := `{"version":1,"type":"novel","name":"舊","follow":{"source":"home","id":"1","noAutoUpdate":true}}`
+	if err := os.MkdirAll(filepath.Join(dir, "舊"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "舊", "series.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ser, err := l.Follow("舊", Follow{Source: "home", ID: "2"})
+	if err != nil || len(ser.Follows) != 2 || ser.Follows[0].ID != "1" || !ser.Follows[0].NoAutoUpdate {
+		t.Fatalf("old follow = %+v, %v", ser, err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "舊", "series.json"))
+	if strings.Contains(string(data), `"follow"`) {
+		t.Fatalf("old field written back: %s", data)
 	}
 }
 

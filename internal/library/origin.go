@@ -49,6 +49,29 @@ type Follow struct {
 	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
 }
 
+// migrateFollow moves the single follow of older series.json files to
+// Follows.
+func (m *Meta) migrateFollow() {
+	if m.Follow == nil {
+		return
+	}
+	f := *m.Follow
+	m.Follow = nil
+	m.Follows = addFollow(slices.Clone(m.Follows), f)
+}
+
+// addFollow adds f to list, or when list has the same remote series, turns
+// its automatic update on if f has it on.
+func addFollow(list []Follow, f Follow) []Follow {
+	for i := range list {
+		if list[i].Source == f.Source && list[i].ID == f.ID {
+			list[i].NoAutoUpdate = list[i].NoAutoUpdate && f.NoAutoUpdate
+			return list
+		}
+	}
+	return append(list, f)
+}
+
 // OriginRef is the part of a book origin shown on the bookshelf.
 type OriginRef struct {
 	Book       string `json:"book"`
@@ -139,36 +162,55 @@ func (l *Library) FindOrigin(source, id string) (sid, bid string) {
 				return sum.ID, o.Book
 			}
 		}
-		if f := sum.Follow; f != nil && f.Source == source && f.ID == id {
-			return sum.ID, ""
+		for _, f := range sum.Follows {
+			if f.Source == source && f.ID == id {
+				return sum.ID, ""
+			}
 		}
 	}
 	return "", ""
 }
 
-// SetFollow makes series sid follow a remote series, or stops it with nil.
-func (l *Library) SetFollow(sid string, f *Follow) (*Series, error) {
-	return l.changeFollow(sid, func(*Follow) (*Follow, error) {
-		if f == nil {
-			return nil, nil
+// Follow makes series sid follow a remote series too. Following one it
+// already follows sets its automatic update.
+func (l *Library) Follow(sid string, f Follow) (*Series, error) {
+	return l.changeFollows(sid, func(list []Follow) ([]Follow, error) {
+		for i := range list {
+			if list[i].Source == f.Source && list[i].ID == f.ID {
+				list[i] = f
+				return list, nil
+			}
 		}
-		c := *f
-		return &c, nil
+		return append(list, f), nil
 	})
 }
 
-// SetFollowAuto turns the automatic check for new volumes on or off.
-func (l *Library) SetFollowAuto(sid string, on bool) (*Series, error) {
-	return l.changeFollow(sid, func(f *Follow) (*Follow, error) {
-		if f == nil {
-			return nil, invalid("series follows no online series")
+// Unfollow stops series sid from following remote series id of source.
+func (l *Library) Unfollow(sid, source, id string) (*Series, error) {
+	return l.changeFollows(sid, func(list []Follow) ([]Follow, error) {
+		out := slices.DeleteFunc(list, func(f Follow) bool { return f.Source == source && f.ID == id })
+		if len(out) == len(list) {
+			return nil, ErrNotFound
 		}
-		f.NoAutoUpdate = !on
-		return f, nil
+		return out, nil
 	})
 }
 
-func (l *Library) changeFollow(sid string, change func(f *Follow) (*Follow, error)) (*Series, error) {
+// SetFollowAuto turns the automatic check for new volumes of remote series
+// id of source on or off.
+func (l *Library) SetFollowAuto(sid, source, id string, on bool) (*Series, error) {
+	return l.changeFollows(sid, func(list []Follow) ([]Follow, error) {
+		for i := range list {
+			if list[i].Source == source && list[i].ID == id {
+				list[i].NoAutoUpdate = !on
+				return list, nil
+			}
+		}
+		return nil, ErrNotFound
+	})
+}
+
+func (l *Library) changeFollows(sid string, change func(list []Follow) ([]Follow, error)) (*Series, error) {
 	unlock := l.lock(sid)
 	defer unlock()
 	s, err := l.readSeries(sid)
@@ -176,13 +218,12 @@ func (l *Library) changeFollow(sid string, change func(f *Follow) (*Follow, erro
 		return nil, err
 	}
 	m := metaForWrite(s)
-	var cur *Follow
-	if m.Follow != nil {
-		c := *m.Follow
-		cur = &c
-	}
-	if m.Follow, err = change(cur); err != nil {
+	list, err := change(slices.Clone(m.Follows))
+	if err != nil {
 		return nil, err
+	}
+	if m.Follows = list; len(list) == 0 {
+		m.Follows = nil
 	}
 	if err := l.writeMeta(sid, m); err != nil {
 		return nil, err

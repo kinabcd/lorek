@@ -91,7 +91,7 @@ func (s *Server) listSeries(w http.ResponseWriter, r *http.Request) {
 	out := []library.Summary{}
 	for _, sum := range s.lib.List() {
 		switch {
-		case typ != "" && string(sum.Type) != typ,
+		case typ != "" && string(sum.Type) != typ && !(sum.Type == library.KindMixed && (typ == "novel" || typ == "comic")),
 			status != "" && sum.Status != status,
 			tag != "" && !slices.Contains(sum.Tags, tag),
 			author != "" && !slices.Contains(sum.Authors, author),
@@ -346,11 +346,15 @@ type nameRequest struct {
 }
 
 func (s *Server) createBook(w http.ResponseWriter, r *http.Request) {
-	var req nameRequest
+	var req struct {
+		Name string `json:"name"`
+		// Type is that of the series when left out.
+		Type library.Kind `json:"type"`
+	}
 	if !decode(w, r, &req) {
 		return
 	}
-	s.respondSeries(w)(s.lib.CreateBook(r.PathValue("sid"), req.Name))
+	s.respondSeries(w)(s.lib.CreateBook(r.PathValue("sid"), req.Name, req.Type))
 }
 
 func (s *Server) renameBook(w http.ResponseWriter, r *http.Request) {
@@ -430,7 +434,7 @@ func (s *Server) getArticle(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if ser.Type != library.KindNovel {
+	if ser.FindBook(bid) != nil && ser.BookType(bid) != library.KindNovel {
 		fail(w, library.ErrWrongKind)
 		return
 	}
@@ -556,7 +560,7 @@ func (s *Server) getChapter(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if ser.Type != library.KindComic {
+	if ser.FindBook(bid) != nil && ser.BookType(bid) != library.KindComic {
 		fail(w, library.ErrWrongKind)
 		return
 	}

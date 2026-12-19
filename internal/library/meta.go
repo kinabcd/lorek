@@ -21,6 +21,9 @@ const (
 	KindUnknown Kind = ""
 	KindNovel   Kind = "novel"
 	KindComic   Kind = "comic"
+	// KindMixed is a series with both novel and comic books; a book is
+	// never mixed.
+	KindMixed Kind = "mixed"
 )
 
 const (
@@ -40,20 +43,26 @@ var coverExts = []string{"jpg", "jpeg", "png", "webp", "avif", "gif"}
 
 // Meta is series.json (spec §3.2).
 type Meta struct {
-	Version   int      `json:"version"`
-	Type      Kind     `json:"type"`
-	Name      string   `json:"name"`
-	Authors   []string `json:"authors"`
-	Tags      []string `json:"tags"`
-	Status    string   `json:"status"`
-	Summary   string   `json:"summary"`
-	ViewMode  string   `json:"viewMode,omitempty"`
-	Direction string   `json:"direction,omitempty"`
-	Order     *Order   `json:"order,omitempty"`
+	Version int `json:"version"`
+	// Type is the type of the books not listed in BookTypes.
+	Type Kind `json:"type"`
+	// BookTypes is the type of books unlike Type, by book ID.
+	BookTypes map[string]Kind `json:"bookTypes,omitempty"`
+	Name      string          `json:"name"`
+	Authors   []string        `json:"authors"`
+	Tags      []string        `json:"tags"`
+	Status    string          `json:"status"`
+	Summary   string          `json:"summary"`
+	ViewMode  string          `json:"viewMode,omitempty"`
+	Direction string          `json:"direction,omitempty"`
+	Order     *Order          `json:"order,omitempty"`
 	// Origins links books to online sources, by book ID.
 	Origins map[string]*Origin `json:"origins,omitempty"`
-	// Follow links the whole series to an online series, for the volumes
-	// it adds later.
+	// Follows links the whole series to online series, for the volumes they
+	// add later.
+	Follows []Follow `json:"follows,omitempty"`
+	// Follow is the single follow of older files, moved to Follows when
+	// read.
 	Follow *Follow `json:"follow,omitempty"`
 	// Origin is the series-wide link of older files, moved to Origins
 	// when read.
@@ -106,7 +115,7 @@ func (e *EditableMeta) normalize(kind Kind) error {
 	default:
 		return fmt.Errorf("unknown status %q", e.Status)
 	}
-	if kind != KindComic {
+	if kind != KindComic && kind != KindMixed {
 		e.ViewMode, e.Direction = "", ""
 		return nil
 	}
