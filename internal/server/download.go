@@ -841,12 +841,13 @@ func (s *Server) onlineCache() string {
 }
 
 // chapterDir is the page directory of chapter uid of series sid, or ""
-// when their IDs are not usable as file names.
+// when an ID is empty.
 func (s *Server) chapterDir(rid, sid, uid string) string {
-	if !stateName.MatchString(sid) || !stateName.MatchString(uid) {
+	sname, uname := idFile(sid), idFile(uid)
+	if sname == "" || uname == "" {
 		return ""
 	}
-	return filepath.Join(s.onlineCache(), rid, sid, uid)
+	return filepath.Join(s.onlineCache(), rid, sname, uname)
 }
 
 // pageBase names page i (from 0) of a chapter of n pages, before its

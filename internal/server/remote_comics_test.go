@@ -6,6 +6,10 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kinabcd/lorek/internal/config"
@@ -33,7 +37,20 @@ func (fakeComics) Browse(ctx context.Context, req source.BrowseRequest) ([]sourc
 	return nil, false, nil
 }
 func (fakeComics) Refresh(ctx context.Context, id string) error { return nil }
+
+// A series and a chapter whose IDs are no file names: a source may use any
+// string, such as one carrying a URL.
+const oddSeries = "42~L2cvNDUwNzY3Lw"
+
+var oddUnit = strings.Repeat("L2FwaS92Mi9", 8)
+
 func (f fakeComics) Series(ctx context.Context, id string) (*source.SeriesDetail, error) {
+	if id == oddSeries {
+		return &source.SeriesDetail{
+			SeriesSummary: source.SeriesSummary{ID: id, Kind: source.KindComic, Name: "奇怪的ID", Authors: []string{}, Tags: []string{}, Status: "ongoing"},
+			Books:         []source.Book{{ID: "-", Title: "-", Units: []source.Unit{{ID: oddUnit, Title: "第1話"}}}},
+		}, nil
+	}
 	if id != "c1" {
 		return nil, source.ErrNotFound
 	}
@@ -179,5 +196,40 @@ func TestRemoteComicAllBooks(t *testing.T) {
 	e.json("GET", base, nil, &ser)
 	if ser.Local != ls.ID || len(ser.Books) != 2 || ser.Books[0].Local != "第一本" || ser.Books[1].Local != "第二本" {
 		t.Fatalf("remote %+v", ser.Books)
+	}
+}
+
+// IDs that are no file names keep their progress and pages under hashes.
+func TestRemoteOddIDs(t *testing.T) {
+	if idFile("7") != "7" || idFile("") != "" || idFile(oddSeries) == oddSeries || !strings.HasPrefix(idFile(oddUnit), "~") {
+		t.Fatalf("idFile: %q %q", idFile(oddSeries), idFile(oddUnit))
+	}
+	e := newEnv(t)
+	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站"}}, nil); resp.StatusCode != 200 {
+		t.Fatalf("sources: %d", resp.StatusCode)
+	}
+	base := "/api/remote/cm/series/" + url.PathEscape(oddSeries)
+	if resp := e.do("GET", base+"/chapter/"+oddUnit+"/0", nil, nil, nil); resp.StatusCode != 200 {
+		t.Fatalf("page: %d", resp.StatusCode)
+	}
+	var prog progressView
+	if resp := e.json("PUT", base+"/progress", library.ProgressUpdate{Book: "-", Unit: oddUnit, Page: 1}, &prog); resp.StatusCode != 200 || prog.Unit != oddUnit {
+		t.Fatalf("progress: %d %+v", resp.StatusCode, prog)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "online", "cm", idFile(oddSeries)+".json")); err != nil {
+		t.Fatal(err)
+	}
+	var job Job
+	if resp := e.json("POST", base+"/download", downloadRequest{Folder: "奇怪的ID", All: true}, &job); resp.StatusCode != 202 {
+		t.Fatalf("download: %d", resp.StatusCode)
+	}
+	waitJob(t, e, job.ID)
+	var local library.Series
+	e.json("GET", "/api/series/"+seg(job.Local), nil, &local)
+	if len(local.Books) != 1 || fileUnits(&local.Books[0]) != 1 {
+		t.Fatalf("local %+v", local.Books)
+	}
+	if o := local.Books[0].Origin; o == nil || o.ID != oddSeries || o.Units[oddUnit] == "" {
+		t.Fatalf("origin %+v", local.Books[0].Origin)
 	}
 }

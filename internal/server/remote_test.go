@@ -243,8 +243,15 @@ func TestRemoteAPI(t *testing.T) {
 	if len(recent) != 1 || recent[0].Name != "勇者" || recent[0].UnitTitle != "第1話" || recent[0].SourceName == "" {
 		t.Fatalf("recent %+v", recent)
 	}
-	if resp := e.json("PUT", "/api/remote/home/series/..%2Fx/progress", library.ProgressUpdate{Unit: "1"}, nil); resp.StatusCode != 404 {
-		t.Fatalf("bad series id: %d", resp.StatusCode)
+	// An ID that is no file name is kept under a hash of it.
+	if resp := e.json("PUT", "/api/remote/home/series/..%2Fx/progress", library.ProgressUpdate{Unit: "1"}, nil); resp.StatusCode != 200 {
+		t.Fatalf("odd series id: %d", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "online", "home", idFile("../x")+".json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "online", "x.json")); err == nil {
+		t.Fatal("progress written out of its folder")
 	}
 
 	// ---- downloading ----

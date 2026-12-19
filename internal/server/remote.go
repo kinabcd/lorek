@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -278,13 +280,29 @@ type remoteState struct {
 	CheckError string    `json:"checkError,omitempty"`
 }
 
-var stateName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// plainID is the form of a remote ID that names its files as it is.
+var plainID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// idFile is the file name of the remote series or chapter ID id: id itself
+// when it is plain, otherwise "~" and a hash of it, since a source may use
+// any non-empty string; "" for "". Nothing reads an ID back from its name.
+func idFile(id string) string {
+	if plainID.MatchString(id) {
+		return id
+	}
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "~" + hex.EncodeToString(sum[:16])
+}
 
 func (s *Server) statePath(rid, sid string) (string, bool) {
-	if !stateName.MatchString(sid) {
+	name := idFile(sid)
+	if name == "" {
 		return "", false
 	}
-	return filepath.Join(s.dataDir, "online", rid, sid+".json"), true
+	return filepath.Join(s.dataDir, "online", rid, name+".json"), true
 }
 
 func (s *Server) readState(rid, sid string) remoteState {
