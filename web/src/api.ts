@@ -327,6 +327,9 @@ export function sendProgress(sid: string, p: ProgressUpdate): void {
 
 export const setFinished = (sid: string, book: string, unit: string, finished: boolean) =>
   json<Series>("PUT", `/api/series/${path(sid)}/finished`, { book, unit, finished });
+// setBookFinished marks every unit of a book as read, or as not read.
+export const setBookFinished = (sid: string, book: string, finished: boolean) =>
+  json<Series>("PUT", `/api/series/${path(sid)}/finished`, { book, finished });
 
 // ---- books ----
 

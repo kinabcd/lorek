@@ -783,6 +783,10 @@ export class LorekSeriesPage extends LitElement {
     await this.run(() => api.setFinished(this.sid, b.id, u.id, !u.finished));
   }
 
+  private async setBookFinished(b: Book, finished: boolean) {
+    await this.run(() => api.setBookFinished(this.sid, b.id, finished));
+  }
+
   private async renameUnit(b: Book, u: Unit) {
     const title = await promptDialog("改名", "標題", u.title);
     if (title && title !== u.title) await this.run(async () => (await api.moveUnit(kindOf(b), this.sid, b.id, u.id, title, b.id)).series);
@@ -942,6 +946,11 @@ export class LorekSeriesPage extends LitElement {
                     <button class="btn sm" @click=${() => this.uploadImages(b)}>上傳圖片建立新章</button>`}
               ${!b.origin && b.type === "comic" && Object.keys(this.remotes ?? {}).length
                 ? html`<button class="btn sm" @click=${() => this.relink(b)}>🔗 新增來源</button>`
+                : ""}
+              ${total
+                ? done === total
+                  ? html`<button class="btn sm" @click=${() => this.setBookFinished(b, false)}>全部未讀</button>`
+                  : html`<button class="btn sm" @click=${() => this.setBookFinished(b, true)}>全部已讀</button>`
                 : ""}
               <button class="btn sm" @click=${() => this.renameBook(b)}>${single ? "改名為…" : "改名"}</button>
               <button class="btn sm danger" @click=${() => this.deleteBook(b)}>刪除</button>

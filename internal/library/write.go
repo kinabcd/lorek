@@ -357,6 +357,32 @@ func (l *Library) SetFinished(sid, bid, uid string, finished bool) (*Series, err
 	return l.done(sid)
 }
 
+// SetBookFinished marks every unit of book bid as read, or as not read,
+// the chapters online not downloaded included.
+func (l *Library) SetBookFinished(sid, bid string, finished bool) (*Series, error) {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.readSeries(sid)
+	if err != nil {
+		return nil, err
+	}
+	b := s.FindBook(bid)
+	if b == nil {
+		return nil, ErrNotFound
+	}
+	p := Progress{}
+	if s.Progress != nil {
+		p = *s.Progress
+	}
+	for _, u := range b.Units {
+		p.setFinished(bid, u.ID, finished)
+	}
+	if err := l.writeProgress(sid, p); err != nil {
+		return nil, err
+	}
+	return l.done(sid)
+}
+
 // ---- books ----
 
 // CreateBook adds a book of type kind, also next to a "-" book. An empty

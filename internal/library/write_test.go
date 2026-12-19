@@ -149,6 +149,23 @@ func TestProgress(t *testing.T) {
 	if p := readProgressFile(t, dir, "範例小說"); p.isFinished("第一卷", "第2章.md") || p.Unit != "第2章.md" {
 		t.Fatalf("unfinish %+v", p)
 	}
+
+	// A whole book at once.
+	s, err = l.SetBookFinished("範例小說", "第一卷", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range s.FindBook("第一卷").Units {
+		if !u.Finished {
+			t.Fatalf("%s not finished", u.ID)
+		}
+	}
+	if s, err = l.SetBookFinished("範例小說", "第一卷", false); err != nil || slices.ContainsFunc(s.FindBook("第一卷").Units, func(u Unit) bool { return u.Finished }) {
+		t.Fatalf("unfinish the book: %v", err)
+	}
+	if _, err := l.SetBookFinished("範例小說", "nope", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown book: %v", err)
+	}
 }
 
 func TestBooks(t *testing.T) {
