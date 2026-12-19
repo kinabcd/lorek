@@ -330,9 +330,17 @@ export const setFinished = (sid: string, book: string, unit: string, finished: b
 
 // ---- books ----
 
-// createBook adds a book of type, or else of the type of the series.
-export const createBook = (sid: string, name: string, type: Kind = "") =>
-  json<Series>("POST", `/api/series/${path(sid)}/books`, { name, type });
+// RemoteRef names an online series, or one book of it.
+export interface RemoteRef {
+  source: string;
+  id: string;
+  book?: string;
+}
+
+// createBook adds a book; with link, one following that book of an online
+// series, of its type.
+export const createBook = (sid: string, name: string, type: Kind = "", link?: RemoteRef) =>
+  json<Series>("POST", `/api/series/${path(sid)}/books`, { name, type, link });
 export const renameBook = (sid: string, bid: string, name: string) =>
   json<Series>("PATCH", `/api/series/${path(sid, "books", bid)}`, { name });
 export const deleteBook = (sid: string, bid: string) => json<Series>("DELETE", `/api/series/${path(sid, "books", bid)}`);
@@ -626,12 +634,17 @@ export const addRemote = (rid: string, sid: string, folder: string, auto?: boole
 // bookshelf book to it: the address of its page here.
 export const remoteLink = (rid: string, sid: string) => `${location.origin}${location.pathname}#/remote/${path(rid)}/series/${path(sid)}`;
 
-// parseRemoteLink reads the text made by remoteLink, or null.
-export function parseRemoteLink(text: string): { rid: string; sid: string } | null {
-  const m = /#\/remote\/([^/?#\s]+)\/series\/([^/?#\s]+)/.exec(text.trim());
+// remoteBookLink is the text that identifies one book of a remote series:
+// the address of the series page, with the book.
+export const remoteBookLink = (rid: string, sid: string, book: string) => `${remoteLink(rid, sid)}?book=${encodeURIComponent(book)}`;
+
+// parseRemoteLink reads the text made by remoteLink or remoteBookLink, or
+// null; book is "" for the former.
+export function parseRemoteLink(text: string): { rid: string; sid: string; book: string } | null {
+  const m = /#\/remote\/([^/?#\s]+)\/series\/([^/?#\s]+)(?:\?book=([^&#\s]+))?/.exec(text.trim());
   if (!m) return null;
   try {
-    return { rid: decodeURIComponent(m[1]!), sid: decodeURIComponent(m[2]!) };
+    return { rid: decodeURIComponent(m[1]!), sid: decodeURIComponent(m[2]!), book: m[3] ? decodeURIComponent(m[3]) : "" };
   } catch {
     return null;
   }
@@ -650,6 +663,8 @@ export const setHidden = (sid: string, bid: string, chapters: string[], hidden: 
 export const checkAllUpdates = () => json<void>("POST", "/api/updates");
 
 // The series-wide link: new volumes of the online series become books.
+// addFollow makes a series follow an online novel too, for its new volumes.
+export const addFollow = (sid: string, ref: RemoteRef) => json<Series>("POST", `/api/series/${path(sid)}/follows`, ref);
 const fpath = (sid: string, f: SeriesFollow) => `/api/series/${path(sid, "follows", f.source, f.id)}`;
 export const setFollowAuto = (sid: string, f: SeriesFollow, auto: boolean) => json<UpdateInfo>("PUT", fpath(sid, f), { auto });
 export const checkFollow = (sid: string, f: SeriesFollow) =>

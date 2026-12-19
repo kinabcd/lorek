@@ -1,0 +1,158 @@
+package server
+
+import (
+	"net/http"
+	"slices"
+
+	"github.com/kinabcd/lorek/internal/library"
+	"github.com/kinabcd/lorek/pkg/source"
+)
+
+// Links pasted on the series page: the address of an online novel adds it
+// to the series a series follows, the address of one book of an online
+// series makes a new book linked to it.
+
+// remoteRef names an online series, or one of its books.
+type remoteRef struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
+	Book   string `json:"book,omitempty"` // remote book ID; "-" for the only one
+}
+
+// linkedElsewhere returns the name of the bookshelf series other than ls
+// linked to remote series id, or "".
+func (s *Server) linkedElsewhere(ls *library.Series, rid, id string) string {
+	other, _ := s.lib.FindOrigin(rid, id)
+	if other == "" || other == ls.ID {
+		return ""
+	}
+	if o, err := s.lib.Series(other); err == nil {
+		return o.Name
+	}
+	return library.DecodeName(other)
+}
+
+// startFrom makes what remote series d has now the starting point of the
+// automatic update of the books that checked reports true for. A remote
+// series never checked starts from all it has.
+func (s *Server) startFrom(rid string, d *source.SeriesDetail, checked func(source.Book) bool) {
+	if s.readState(rid, d.ID).Checked.IsZero() {
+		s.markChecked(rid, d.ID, d)
+		return
+	}
+	s.markBooksChecked(rid, d.ID, d, checked)
+}
+
+// addFollow makes series {sid} follow an online novel too: the volumes it
+// adds from now on become books of the series.
+func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
+	var req remoteRef
+	if !decode(w, r, &req) {
+		return
+	}
+	ls, err := s.lib.Series(r.PathValue("sid"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rm, ok := s.remote(req.Source)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "找不到線上來源「"+req.Source+"」，可能已從探索頁移除")
+		return
+	}
+	if name := s.linkedElsewhere(ls, rm.cfg.ID, req.ID); name != "" {
+		writeError(w, http.StatusConflict, "這部線上作品已連結到書架上的「"+name+"」")
+		return
+	}
+	d, err := s.detail(r, rm, req.ID, true)
+	if err != nil {
+		remoteFail(w, err)
+		return
+	}
+	if d.Kind != source.KindNovel {
+		writeError(w, http.StatusBadRequest, "只能追蹤線上小說的新卷；漫畫請在「新增本」貼上連結")
+		return
+	}
+	if ls.FollowOf(rm.cfg.ID, d.ID) != nil {
+		writeError(w, http.StatusConflict, "這個系列已經追蹤這部作品")
+		return
+	}
+	ls, err = s.lib.Follow(ls.ID, library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !autoUpdate(rm, nil)})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// The volumes there now are not new; those on the bookshelf keep what
+	// their own check found.
+	s.startFrom(rm.cfg.ID, d, func(b source.Book) bool { return ls.OriginBook(rm.cfg.ID, d.ID, b.ID) == nil })
+	writeJSON(w, http.StatusOK, ls)
+}
+
+// linkNewBook adds to series sid a book linked to one book of an online
+// series, named title or else after that book. Its chapters there now are
+// not downloaded; later ones are, when the source updates automatically.
+func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title string, ref remoteRef) {
+	ls, err := s.lib.Series(sid)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rm, ok := s.remote(ref.Source)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "找不到線上來源「"+ref.Source+"」，可能已從探索頁移除")
+		return
+	}
+	if name := s.linkedElsewhere(ls, rm.cfg.ID, ref.ID); name != "" {
+		writeError(w, http.StatusConflict, "這部線上作品已連結到書架上的「"+name+"」")
+		return
+	}
+	d, err := s.detail(r, rm, ref.ID, true)
+	if err == nil {
+		err = downloadable(d)
+	}
+	if err != nil {
+		remoteFail(w, err)
+		return
+	}
+	if ref.Book == "" {
+		ref.Book = source.OnlineBook
+	}
+	i := slices.IndexFunc(d.Books, func(b source.Book) bool { return b.ID == ref.Book })
+	if i < 0 {
+		writeError(w, http.StatusNotFound, "線上作品沒有這一本")
+		return
+	}
+	rb := d.Books[i]
+	rbook := rb.ID
+	if rbook == source.OnlineBook {
+		rbook = ""
+	}
+	if lb := ls.OriginBook(rm.cfg.ID, d.ID, rb.ID); lb != nil {
+		writeError(w, http.StatusConflict, "這一本已經連結到「"+lb.Title+"」")
+		return
+	}
+	if title == "" {
+		title = d.Name
+		if len(d.Books) > 1 && rb.Title != "" {
+			title = rb.Title
+		}
+	}
+	kind := library.KindComic
+	if d.Kind == source.KindNovel {
+		kind = library.KindNovel
+	}
+	ls, bid, err := s.addVolume(ls, kind, rm.cfg.ID, d.ID, rbook, title)
+	if err == nil && !autoUpdate(rm, nil) {
+		ls, err = s.lib.SetAutoUpdate(ls.ID, bid, false)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	s.startFrom(rm.cfg.ID, d, func(b source.Book) bool { return b.ID == rb.ID })
+	writeJSON(w, http.StatusOK, ls)
+}
+
+func (s *Server) linkRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/series/{sid}/follows", s.addFollow)
+}

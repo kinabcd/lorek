@@ -350,8 +350,15 @@ func (s *Server) createBook(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 		// Type is that of the series when left out.
 		Type library.Kind `json:"type"`
+		// Link makes the book follow one book of an online series; its type
+		// is then that of the online series, and Name may be left out.
+		Link *remoteRef `json:"link,omitempty"`
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if req.Link != nil {
+		s.linkNewBook(w, r, r.PathValue("sid"), strings.TrimSpace(req.Name), *req.Link)
 		return
 	}
 	s.respondSeries(w)(s.lib.CreateBook(r.PathValue("sid"), req.Name, req.Type))

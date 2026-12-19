@@ -383,6 +383,28 @@ export class LorekRemoteSeries extends LitElement {
     }
   }
 
+  // copyLink shows the link that makes a bookshelf series follow this
+  // novel: pasted in its manage mode, next to 追蹤.
+  private copyLink = () => {
+    void copyDialog(
+      "複製追蹤連結",
+      "到書架上的系列按「管理」，在「追蹤」按「＋ 新增追蹤」，貼上這串文字。",
+      api.remoteLink(this.rid, this.sid),
+      "之後這部作品新增的卷，會自動在那個系列建立並下載。",
+    );
+  };
+
+  // copyBookLink shows the link of one book of this series: pasted when
+  // adding a book to a bookshelf series, the new book follows it.
+  private copyBookLink(book: string, title: string) {
+    void copyDialog(
+      `複製「${title}」的連結`,
+      "到書架上的系列按「管理」→「＋ 新增本」，貼到「線上的本」欄位。",
+      api.remoteBookLink(this.rid, this.sid, book),
+      "會新增一本連結到這裡，之後的新章節自動下載；現有的章節可在系列頁線上閱讀或下載。",
+    );
+  }
+
   private async addToShelf() {
     const s = this.series!;
     if (s.type === "novel") {
@@ -513,6 +535,9 @@ export class LorekRemoteSeries extends LitElement {
           <div class="info">
             <div class="dhead">
               <h1 class="grow">${s.name}</h1>
+              ${s.type === "novel"
+                ? html`<button class="btn" title="複製這部作品的連結，到書架上的系列追蹤它的新卷" @click=${this.copyLink}>🔗<span class="d-only">&nbsp;複製連結</span></button>`
+                : ""}
               <button class="btn" ?disabled=${this.refreshing} @click=${() => this.load(true)} title="重新向來源取得章節">⟳<span class="d-only">&nbsp;${this.refreshing ? "更新中…" : "更新"}</span></button>
             </div>
             <dl class="kv">
@@ -557,6 +582,9 @@ export class LorekRemoteSeries extends LitElement {
           (g, i) => html`<div class="card vol">
             <div class="vol-head">
               <h3>${groups.length > 1 ? g.title : "章節"}</h3>
+              ${canDownload
+                ? html`<button class="btn sm ghost" title="複製這一本的連結，到書架上的系列新增一本追蹤它" @click=${() => this.copyBookLink(g.id, groups.length > 1 ? g.title : s.name)}>🔗 複製連結</button>`
+                : ""}
               ${this.picking && groups.length > 1 && g.chapters.some((c) => !c.downloaded)
                 ? html`<button class="btn sm" @click=${() => this.pickBook(g.id)}>選這一卷</button>`
                 : ""}

@@ -5,6 +5,7 @@ import Sortable, { type SortableEvent } from "sortablejs";
 import * as api from "../api.ts";
 import type { Book, Series, SeriesFollow, Unit, UpdateInfo } from "../api.ts";
 import { chooseDialog, confirmCheckDialog, confirmDialog, menuDialog, promptDialog } from "../components/dialog.ts";
+import { openBookForm } from "../components/book-form.ts";
 import { openRelink } from "../components/relink-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { onSeriesEvent } from "../events.ts";
@@ -455,13 +456,32 @@ export class LorekSeriesPage extends LitElement {
     this.upds = rest;
   }
 
+  private async addFollow() {
+    const text = await promptDialog(
+      "新增追蹤",
+      "線上小說的連結",
+      "",
+      "到線上小說的作品頁按「🔗 複製連結」，貼在這裡。之後那部作品新增的卷，會自動在這個系列建立並下載。",
+    );
+    if (!text) return;
+    const l = api.parseRemoteLink(text);
+    if (!l) {
+      showError(new Error("看不懂這串文字，請到線上小說的作品頁按「🔗 複製連結」。"));
+      return;
+    }
+    await this.run(() => api.addFollow(this.sid, { source: l.rid, id: l.sid }));
+    this.loadUpdates();
+  }
+
   // renderFollows lists the followed online series; in manage mode with
-  // their controls.
+  // their controls and a way to follow one more.
   private renderFollows(s: Series) {
     if (!this.manage) return s.follows.map((f) => this.renderFollow(f));
-    if (!s.follows.length) return nothing;
     return html`<dt>追蹤</dt>
-      <dd class="follows">${s.follows.map((f) => html`<div class="frow">${this.renderFollow(f)}</div>`)}</dd>`;
+      <dd class="follows">
+        ${s.follows.map((f) => html`<div class="frow">${this.renderFollow(f)}</div>`)}
+        <button class="btn sm" title="貼上線上小說的連結，追蹤它之後新增的卷" @click=${this.addFollow}>＋ 新增追蹤</button>
+      </dd>`;
   }
 
   // renderFollow shows a followed online series: a plain link with its
@@ -684,15 +704,11 @@ export class LorekSeriesPage extends LitElement {
   }
 
   private async addBook() {
-    const s = this.series!;
-    const kinds = [
-      { value: "novel", label: "小說" },
-      { value: "comic", label: "漫畫" },
-    ];
-    const type = await chooseDialog("新增本", "類型", kinds, s.type === "comic" ? "comic" : s.type === "novel" ? "novel" : "");
-    if (type !== "novel" && type !== "comic") return;
-    const name = await promptDialog("新增本", "本的名稱", "", type === "comic" && s.type === "novel" ? "例如「漫畫版」。加入漫畫的本後，這個系列會同時有小說與漫畫。" : "例如「第一卷」。");
-    if (name) await this.run(() => api.createBook(this.sid, name, type));
+    const s = await openBookForm(this.series!);
+    if (!s) return;
+    this.series = s;
+    this.gen++;
+    this.loadUpdates();
   }
 
   private async renameBook(b: Book) {
