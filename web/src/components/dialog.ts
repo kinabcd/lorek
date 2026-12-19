@@ -4,6 +4,13 @@ import { theme } from "../styles.ts";
 
 // A modal dialog with a header, a body slot and a footer slot. The parent
 // removes it from the page in onClose.
+let openDialogs = 0;
+
+// dialogOpen tells page shortcuts to stay quiet while a dialog is shown.
+export function dialogOpen(): boolean {
+  return openDialogs > 0;
+}
+
 @customElement("lorek-dialog")
 export class LorekDialog extends LitElement {
   @property()
@@ -90,10 +97,12 @@ export class LorekDialog extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    openDialogs++;
     document.addEventListener("keydown", this.onKey);
   }
 
   override disconnectedCallback(): void {
+    openDialogs--;
     document.removeEventListener("keydown", this.onKey);
     super.disconnectedCallback();
   }

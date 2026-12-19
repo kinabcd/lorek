@@ -1,6 +1,7 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { goBack } from "../router.ts";
+import { dialogOpen } from "./dialog.ts";
 import { theme } from "../styles.ts";
 
 export interface Crumb {
@@ -11,12 +12,34 @@ export interface Crumb {
 
 // The start of every top bar: a back button (browser history), the app icon
 // (home, the shelf) and, on wide screens, breadcrumbs. On the shelf itself,
-// pass no crumbs to show the app name instead.
+// pass no crumbs to show the app name instead. The "c" key goes up one level
+// of the breadcrumbs.
 @customElement("lorek-nav")
 export class LorekNav extends LitElement {
   @property({ attribute: false }) accessor crumbs: Crumb[] = [];
   // where the back button goes when there is no earlier page of this app
   @property() accessor fallback = "#/";
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener("keydown", this.onKey);
+  }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener("keydown", this.onKey);
+    super.disconnectedCallback();
+  }
+
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key !== "c" || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return;
+    const t = e.composedPath()[0] as HTMLElement | undefined;
+    if (t?.closest?.("input,textarea,select,[contenteditable]") || t?.isContentEditable || dialogOpen()) return;
+    if (this.crumbs.length === 0) return;
+    // the home icon stands before the first crumb
+    const up = this.crumbs.findLast((c) => c.href)?.href ?? "#/";
+    e.preventDefault();
+    location.hash = up;
+  };
 
   static override styles = [
     theme,
