@@ -209,7 +209,6 @@ export class LorekComicReader extends LitElement {
   private endObserver: IntersectionObserver | null = null;
   private visible = new Set<number>();
   private restorePending = false;
-  private lastY = 0;
 
   private saveTimer = 0;
   private lastSent = 0;
@@ -275,7 +274,7 @@ export class LorekComicReader extends LitElement {
       this.range = [this.page - cfg.webtoonKeepBefore, this.page + cfg.webtoonKeepAfter];
       this.chapter = c;
       this.restorePending = true;
-      this.bars = this.mode === "webtoon";
+      this.bars = false;
       document.title = `${c.title} - ${s.name}`;
       this.resetZoom();
       this.syncURL();
@@ -375,7 +374,16 @@ export class LorekComicReader extends LitElement {
   private onKey = (e: KeyboardEvent) => {
     if (!this.chapter || e.altKey || e.ctrlKey || e.metaKey) return;
     if ((e.target as HTMLElement | null)?.closest?.("input,textarea,select")) return;
-    if (this.mode === "webtoon") return;
+    if (this.mode === "webtoon") {
+      // Scrolling is the browser's; left and right go to the chapter before
+      // and after, as the buttons in the bar are laid out.
+      const c = this.chapter;
+      if (e.key === "ArrowLeft" && c.prev) this.goto(c.prev, false);
+      else if (e.key === "ArrowRight" && c.next) this.goto(c.next, false);
+      else return;
+      e.preventDefault();
+      return;
+    }
     const rtl = this.readDir === "rtl";
     switch (e.key) {
       case "ArrowLeft":
@@ -630,7 +638,6 @@ export class LorekComicReader extends LitElement {
         const el = this.renderRoot.querySelector<HTMLElement>(`.wt[data-i="${this.page}"]`);
         const top = el ? el.getBoundingClientRect().top + scrollY + this.position * el.offsetHeight : 0;
         window.scrollTo(0, top);
-        this.lastY = scrollY;
         requestAnimationFrame(() => (this.restorePending = false));
       });
     }
@@ -646,10 +653,6 @@ export class LorekComicReader extends LitElement {
 
   private onScroll = () => {
     if (this.mode !== "webtoon" || !this.chapter || this.restorePending) return;
-    const y = scrollY;
-    if (y > this.lastY + 10 && y > 80) this.bars = false;
-    else if (y < this.lastY - 30) this.bars = true;
-    this.lastY = y;
     const bar = this.renderRoot.querySelector<LorekReadProgress>("lorek-read-progress");
     if (bar) bar.value = this.scrollRatio();
     this.trackPage();
