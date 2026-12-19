@@ -656,6 +656,27 @@ export const checkFollow = (sid: string, f: SeriesFollow) =>
   json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", fpath(sid, f));
 export const unfollow = (sid: string, f: SeriesFollow) => json<Series>("DELETE", fpath(sid, f));
 
+// MergeBook is where a book goes when series are merged.
+export interface MergeBook {
+  series: string;
+  from: string;
+  to: string;
+  title: string;
+  type: Kind;
+}
+
+export interface MergePlan {
+  books: MergeBook[];
+  follows: SeriesFollow[];
+  // merged series whose folders stayed, as they held other files
+  left?: string[];
+}
+
+// planMerge tells what merging the series from into sid would do.
+export const planMerge = (sid: string, from: string[]) => json<MergePlan>("POST", `/api/series/${path(sid)}/merge`, { from, dry: true });
+export const mergeSeries = (sid: string, from: string[]) =>
+  json<{ series: Series; plan: MergePlan }>("POST", `/api/series/${path(sid)}/merge`, { from });
+
 export interface RelinkResult {
   matched: number;
   local: number;

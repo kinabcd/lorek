@@ -58,6 +58,7 @@ func New(dataDir string, lib *library.Library, cfg config.Config) (*Server, erro
 	s.remoteRoutes(mux)
 	s.updateRoutes(mux)
 	s.onlineRoutes(mux)
+	s.mergeRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

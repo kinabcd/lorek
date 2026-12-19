@@ -2,6 +2,7 @@ import { css, html, LitElement } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { Kind, Summary } from "../api.ts";
+import { openMerge } from "../components/merge-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { loadConfig } from "../config.ts";
 import { onSeriesEvent } from "../events.ts";
@@ -70,6 +71,10 @@ export class LorekShelf extends LitElement {
   // null until the defaults are known
   @state() accessor tagFilter: TagFilter | null = loadTagFilter();
   @state() accessor tagDefaults: TagFilter = { include: [], exclude: [] };
+  // Selecting picks series instead of opening them, to merge them.
+  @state() accessor selecting = false;
+  // the picked series IDs, in the order picked
+  @state() accessor picked: string[] = [];
 
   static override styles = [
     theme,
@@ -125,6 +130,53 @@ export class LorekShelf extends LitElement {
         font-size: 12px;
         color: var(--c-muted);
         min-width: 0;
+      }
+      .pick {
+        cursor: pointer;
+        user-select: none;
+      }
+      .pick .frame {
+        position: relative;
+      }
+      .pick .mark {
+        position: absolute;
+        top: 6px;
+        left: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 2px solid #fff;
+        background: rgb(0 0 0 / 35%);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-size: 13px;
+        font-weight: 700;
+        box-shadow: 0 1px 4px rgb(0 0 0 / 40%);
+      }
+      .pick.on .mark {
+        background: var(--c-accent);
+        border-color: var(--c-accent);
+        color: var(--c-on-accent);
+      }
+      .pick.on lorek-cover {
+        outline: 3px solid var(--c-accent);
+        outline-offset: 2px;
+        border-radius: 6px;
+      }
+      .pickbar {
+        position: fixed;
+        left: 50%;
+        transform: translateX(-50%);
+        bottom: calc(18px + env(safe-area-inset-bottom));
+        z-index: 30;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 10px 14px;
+        border-radius: 12px;
+        box-shadow: 0 6px 18px var(--c-shadow);
+        white-space: nowrap;
       }
       .book .meta .where {
         overflow: hidden;
@@ -299,6 +351,25 @@ export class LorekShelf extends LitElement {
     this.renderRoot.querySelector<HTMLInputElement>(".topbar input")?.focus();
   }
 
+  private setSelecting(on: boolean) {
+    this.selecting = on;
+    this.picked = [];
+  }
+
+  private togglePick(id: string) {
+    this.picked = this.picked.includes(id) ? this.picked.filter((x) => x !== id) : [...this.picked, id];
+  }
+
+  private async merge() {
+    const list = this.list ?? [];
+    const series = this.picked.map((id) => list.find((s) => s.id === id)).filter((s): s is Summary => !!s);
+    if (series.length < 2) return;
+    const s = await openMerge(series);
+    if (!s) return;
+    this.setSelecting(false);
+    navigate("series", s.id);
+  }
+
   private async newSeries() {
     const s = await openSeriesForm(null);
     if (s) navigate("series", s.id);
@@ -335,15 +406,20 @@ export class LorekShelf extends LitElement {
     const done = s.units > 0 && p != null && p.finished >= s.units;
     const ratio = p && s.units ? p.finished / s.units : -1;
     const where = !p ? "未讀" : done ? "已讀完" : p.unitTitle || "未讀";
-    return html`<a class="book" href=${href("series", s.id)}>
-      <lorek-cover .sid=${s.id} .name=${s.name} .version=${s.coverVersion} .progress=${p ? Math.max(ratio, 0.02) : -1}></lorek-cover>
+    const body = html`<lorek-cover .sid=${s.id} .name=${s.name} .version=${s.coverVersion} .progress=${p ? Math.max(ratio, 0.02) : -1}></lorek-cover>
       <div class="title" title=${s.name}>${s.name}</div>
       <div class="meta">
         <span class="badge ${s.status}">${s.status === "completed" ? "完結" : "連載"}</span>
         <span class="badge kind">${s.type === "comic" ? "漫畫" : s.type === "novel" ? "小說" : s.type === "mixed" ? "小說＋漫畫" : "空"}</span>
         <span class="where">${where}</span>
-      </div>
-    </a>`;
+      </div>`;
+    if (this.selecting) {
+      const n = this.picked.indexOf(s.id) + 1;
+      return html`<div class="book pick ${n ? "on" : ""}" role="checkbox" aria-checked=${n ? "true" : "false"} @click=${() => this.togglePick(s.id)}>
+        <div class="frame">${body}<span class="mark">${n || ""}</span></div>
+      </div>`;
+    }
+    return html`<a class="book" href=${href("series", s.id)}>${body}</a>`;
   }
 
   private kindSeg(base: Summary[]) {
@@ -446,9 +522,12 @@ export class LorekShelf extends LitElement {
               <a class="btn ghost" href=${href("explore")}>🧭<span class="d-only">&nbsp;探索</span></a>
               <a class="btn ghost" href=${href("settings")}>⚙<span class="d-only">&nbsp;設定</span></a>`}
       </div>
-      <div class="wrap">
+      <div class="wrap" style=${this.selecting ? "padding-bottom:96px" : ""}>
         <div class="head">
           <h1 class="grow">書架</h1>
+          <button class="btn ${this.selecting ? "primary" : ""}" title="選取多個系列合併" @click=${() => this.setSelecting(!this.selecting)}>
+            ${this.selecting ? "完成選取" : "☑ 選取"}
+          </button>
           <button class="btn primary d-only" @click=${this.newSeries}>＋ 新增系列</button>
         </div>
         <div class="filters">
@@ -489,7 +568,13 @@ export class LorekShelf extends LitElement {
                 ${all.length ? "沒有符合條件的系列" : html`書架是空的。<br /><br /><button class="btn primary" @click=${this.newSeries}>＋ 新增系列</button>`}
               </div>`}
       </div>
-      <button class="fab m-only" title="新增系列" @click=${this.newSeries}>＋</button>
+      ${this.selecting
+        ? html`<div class="card pickbar">
+            <span>已選 ${this.picked.length} 個系列</span>
+            <button class="btn primary" ?disabled=${this.picked.length < 2} title="把選取的系列合併為一個" @click=${this.merge}>合併…</button>
+            <button class="btn ghost" @click=${() => this.setSelecting(false)}>取消</button>
+          </div>`
+        : html`<button class="fab m-only" title="新增系列" @click=${this.newSeries}>＋</button>`}
       ${this.sheet ? this.renderSheet() : ""}`;
   }
 }
