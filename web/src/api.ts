@@ -187,20 +187,34 @@ export interface SourceConfig {
   noAutoUpdate?: boolean;
 }
 
+// A setting of a source. Values are strings: a bool is "true" or "false", a
+// multiselect a JSON array of the values picked.
 export interface SourceField {
   key: string;
   label: string;
-  type: "text" | "url" | "password";
+  type: "text" | "url" | "password" | "select" | "multiselect" | "bool";
   required?: boolean;
   default?: string;
   placeholder?: string;
   help?: string;
+  // the choices of a select or multiselect
+  options?: SourceOption[];
+  // the plugin suggests values as one types (suggestSetting)
+  suggest?: boolean;
+}
+
+export interface SourceOption {
+  value: string;
+  label: string;
+  detail?: string;
 }
 
 export interface SourceType {
   id: string;
   name: string;
   settings: SourceField[];
+  // the optional methods of the plugin: "suggest", "fields"
+  features?: string[];
   // why the plugin could not be asked for its settings
   error?: string;
 }
@@ -280,6 +294,23 @@ export const getSources = () => json<SourceConfig[]>("GET", "/api/sources");
 export const putSources = (list: SourceConfig[]) => json<SourceConfig[]>("PUT", "/api/sources", list);
 export const testSource = (src: SourceConfig) => json<{ catalogs: number; categories: number }>("POST", "/api/sources/test", src);
 export const getSourceTypes = () => json<SourceType[]>("GET", "/api/source-types");
+
+// The settings form of a source as filled in so far; source is the ID of the
+// stored source it edits, whose hidden passwords the server puts back.
+export interface SettingsDraft {
+  source?: string;
+  settings: Record<string, string>;
+}
+
+// suggestSetting asks the plugin of type for the values of field key that
+// match query.
+export const suggestSetting = (type: string, key: string, query: string, draft: SettingsDraft) =>
+  json<{ options: SourceOption[] }>("POST", `/api/source-types/${path(type)}/suggest`, { ...draft, key, query }).then((r) => r.options);
+
+// settingFields asks the plugin of type for the fields that the settings
+// filled in so far add.
+export const settingFields = (type: string, draft: SettingsDraft) =>
+  json<{ fields: SourceField[] }>("POST", `/api/source-types/${path(type)}/fields`, draft).then((r) => r.fields);
 
 export function coverURL(id: string, version: string): string {
   return `/api/series/${path(id)}/cover?v=${encodeURIComponent(version)}`;

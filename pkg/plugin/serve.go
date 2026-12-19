@@ -23,6 +23,11 @@ type Plugin struct {
 	// Open starts an instance with its settings. When the instance also
 	// implements io.Closer, Close is called when Lorek closes it.
 	Open func(ctx context.Context, instance string, settings map[string]string) (source.Online, error)
+	// Suggest, when set, suggests values of a field marked Suggest.
+	Suggest func(ctx context.Context, key, query string, settings map[string]string) ([]Option, error)
+	// Fields, when set, gives the fields that the settings filled in so
+	// far add.
+	Fields func(ctx context.Context, settings map[string]string) ([]Field, error)
 }
 
 // Locator may be implemented by an instance whose images Lorek can download
@@ -235,7 +240,42 @@ func (s *server) call(ctx context.Context, method string, raw json.RawMessage) (
 		if settings == nil {
 			settings = []Field{}
 		}
-		return InitializeResult{Protocol: ProtocolVersion, Name: s.p.Name, Settings: settings}, nil
+		var features []string
+		if s.p.Suggest != nil {
+			features = append(features, FeatureSuggest)
+		}
+		if s.p.Fields != nil {
+			features = append(features, FeatureFields)
+		}
+		return InitializeResult{Protocol: ProtocolVersion, Name: s.p.Name, Settings: settings, Features: features}, nil
+
+	case MethodSuggest:
+		var p SuggestParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, badParams(err)
+		}
+		if s.p.Suggest == nil {
+			break
+		}
+		opts, err := s.p.Suggest(ctx, p.Key, p.Query, p.Settings)
+		if err != nil {
+			return nil, err
+		}
+		return SuggestResult{orEmpty(opts)}, nil
+
+	case MethodFields:
+		var p FieldsParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, badParams(err)
+		}
+		if s.p.Fields == nil {
+			break
+		}
+		fields, err := s.p.Fields(ctx, p.Settings)
+		if err != nil {
+			return nil, err
+		}
+		return FieldsResult{orEmpty(fields)}, nil
 
 	case MethodOpen:
 		var p OpenParams

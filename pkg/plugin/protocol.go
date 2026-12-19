@@ -33,6 +33,8 @@ const (
 	MethodCover      = "cover"
 	MethodPage       = "page"
 	MethodAsset      = "asset"
+	MethodSuggest    = "suggest"
+	MethodFields     = "fields"
 	MethodShutdown   = "shutdown"
 	MethodCancel     = "$/cancelRequest"
 )
@@ -83,24 +85,75 @@ type InitializeResult struct {
 	// Settings are the fields of an instance, asked for on Lorek's settings
 	// page and sent in open.
 	Settings []Field `json:"settings"`
+	// Features are the optional methods the plugin serves: FeatureSuggest,
+	// FeatureFields.
+	Features []string `json:"features,omitempty"`
 }
 
-// Field types.
+// Optional methods a plugin may serve, as named in InitializeResult.Features.
 const (
-	FieldText     = "text"
-	FieldURL      = "url"
-	FieldPassword = "password" // never sent back to the browser
+	FeatureSuggest = MethodSuggest
+	FeatureFields  = MethodFields
+)
+
+// Field types. Values are strings: a bool is "true" or "false", a
+// multiselect a JSON array of the values picked.
+const (
+	FieldText        = "text"
+	FieldURL         = "url"
+	FieldPassword    = "password" // never sent back to the browser
+	FieldSelect      = "select"
+	FieldMultiSelect = "multiselect"
+	FieldBool        = "bool"
 )
 
 // Field is one setting of an instance. Values are strings.
 type Field struct {
 	Key         string `json:"key"`
 	Label       string `json:"label"`
-	Type        string `json:"type"` // FieldText, FieldURL or FieldPassword
+	Type        string `json:"type"` // one of the Field types
 	Required    bool   `json:"required,omitempty"`
 	Default     string `json:"default,omitempty"`
 	Placeholder string `json:"placeholder,omitempty"`
 	Help        string `json:"help,omitempty"`
+	// Options are the choices of a select or multiselect field.
+	Options []Option `json:"options,omitempty"`
+	// Suggest marks a text field whose values the plugin suggests as one
+	// types (MethodSuggest).
+	Suggest bool `json:"suggest,omitempty"`
+}
+
+// Option is a choice of a field: a value and how it is shown.
+type Option struct {
+	Value  string `json:"value"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// ---- settings ----
+
+// SuggestParams asks for the values of field Key that match Query, given
+// the settings filled in so far. The answer is a SuggestResult.
+type SuggestParams struct {
+	Key      string            `json:"key"`
+	Query    string            `json:"query"`
+	Settings map[string]string `json:"settings"`
+}
+
+type SuggestResult struct {
+	Options []Option `json:"options"`
+}
+
+// FieldsParams asks for the fields that the settings filled in so far
+// add, such as the options of what they pick. The answer is a FieldsResult.
+// Those fields are never of type password: Lorek would not know to hide
+// their values.
+type FieldsParams struct {
+	Settings map[string]string `json:"settings"`
+}
+
+type FieldsResult struct {
+	Fields []Field `json:"fields"`
 }
 
 // ---- instances ----

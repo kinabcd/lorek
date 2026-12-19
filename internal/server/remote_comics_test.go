@@ -25,6 +25,25 @@ var fakeComicsPlugin = plugin.Plugin{
 	Open: func(ctx context.Context, instance string, settings map[string]string) (source.Online, error) {
 		return fakeComics{third: settings["books"] == "3"}, nil
 	},
+	// Suggest offers the counts of books; Fields adds a choice with three.
+	Suggest: func(ctx context.Context, key, query string, settings map[string]string) ([]plugin.Option, error) {
+		var out []plugin.Option
+		for _, o := range []plugin.Option{{Value: "2", Label: "兩本"}, {Value: "3", Label: "三本", Detail: "多一本"}} {
+			if key == "books" && (strings.Contains(o.Value, query) || strings.Contains(o.Label, query)) {
+				out = append(out, o)
+			}
+		}
+		return out, nil
+	},
+	Fields: func(ctx context.Context, settings map[string]string) ([]plugin.Field, error) {
+		if settings["books"] != "3" {
+			return nil, nil
+		}
+		return []plugin.Field{
+			{Key: "pref.order", Label: "順序", Type: plugin.FieldSelect, Default: "new", Options: []plugin.Option{{Value: "new", Label: "新到舊"}, {Value: "old", Label: "舊到新"}}},
+			{Key: "pref.token", Label: "權杖", Type: plugin.FieldPassword},
+		}, nil
+	},
 }
 
 type fakeComics struct{ third bool }

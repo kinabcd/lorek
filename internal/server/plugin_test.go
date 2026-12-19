@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kinabcd/lorek/internal/config"
@@ -98,5 +99,55 @@ func TestSourceTypesStayPrivate(t *testing.T) {
 	e.json("PUT", "/api/sources", []config.Source{suwa("home", "家裡", fake.URL, true)}, &srcs)
 	if s := srcs[0].Settings; s["url"] != fake.URL || s["username"] != "me" || s["password"] != keepPassword {
 		t.Fatalf("settings %+v", s)
+	}
+}
+
+// A plugin may suggest the values of a field and add fields as the settings
+// are filled in.
+func TestSettingsSuggestAndFields(t *testing.T) {
+	e := newEnv(t)
+	var types []sourceTypeInfo
+	e.json("GET", "/api/source-types", nil, &types)
+	if types[0].ID != "comics" || !slices.Equal(types[0].Features, []string{"suggest", "fields"}) || types[2].Features != nil {
+		t.Fatalf("types %+v", types)
+	}
+
+	var sug plugin.SuggestResult
+	if resp := e.json("POST", "/api/source-types/comics/suggest", settingsRequest{Key: "books", Query: "三"}, &sug); resp.StatusCode != 200 {
+		t.Fatalf("suggest: %d", resp.StatusCode)
+	}
+	if len(sug.Options) != 1 || sug.Options[0].Value != "3" || sug.Options[0].Detail != "多一本" {
+		t.Fatalf("options %+v", sug.Options)
+	}
+
+	var fr plugin.FieldsResult
+	e.json("POST", "/api/source-types/comics/fields", settingsRequest{Settings: map[string]string{"books": "2"}}, &fr)
+	if fr.Fields == nil || len(fr.Fields) != 0 {
+		t.Fatalf("fields for two books %+v", fr.Fields)
+	}
+	e.json("POST", "/api/source-types/comics/fields", settingsRequest{Settings: map[string]string{"books": "3"}}, &fr)
+	if len(fr.Fields) != 2 || fr.Fields[0].Type != plugin.FieldSelect || len(fr.Fields[0].Options) != 2 {
+		t.Fatalf("fields for three books %+v", fr.Fields)
+	}
+	// Lorek hides only the password fields it knows from initialize.
+	if fr.Fields[1].Type != plugin.FieldText {
+		t.Fatalf("added password field %+v", fr.Fields[1])
+	}
+
+	// The values of other fields reach open as they are.
+	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站", Settings: map[string]string{"books": "3", "pref.order": "old"}}}, nil); resp.StatusCode != 200 {
+		t.Fatalf("save: %d", resp.StatusCode)
+	}
+	var list []config.Source
+	e.json("GET", "/api/sources", nil, &list)
+	if list[0].Settings["pref.order"] != "old" {
+		t.Fatalf("saved %+v", list[0].Settings)
+	}
+
+	if resp := e.json("POST", "/api/source-types/suwayomi/suggest", settingsRequest{Key: "url"}, nil); resp.StatusCode != 400 {
+		t.Fatalf("suggest of a plugin without it: %d", resp.StatusCode)
+	}
+	if resp := e.json("POST", "/api/source-types/nope/fields", settingsRequest{}, nil); resp.StatusCode != 404 {
+		t.Fatalf("unknown type: %d", resp.StatusCode)
 	}
 }

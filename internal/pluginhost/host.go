@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -285,6 +286,66 @@ func (h *Host) Test(ctx context.Context, settings map[string]string) (catalogs, 
 	defer h.Remove(name)
 	cats, cs, err := in.Catalogs(ctx)
 	return len(cats), len(cs), err
+}
+
+// Suggest asks the plugin for the values of field key that match query,
+// given the settings filled in so far (plugin.MethodSuggest).
+func (h *Host) Suggest(ctx context.Context, key, query string, settings map[string]string) ([]plugin.Option, error) {
+	var r plugin.SuggestResult
+	if err := h.call(ctx, plugin.FeatureSuggest, plugin.SuggestParams{Key: key, Query: query, Settings: orEmptyMap(settings)}, &r); err != nil {
+		return nil, err
+	}
+	if r.Options == nil {
+		r.Options = []plugin.Option{}
+	}
+	return r.Options, nil
+}
+
+// Fields asks the plugin for the fields that settings add
+// (plugin.MethodFields); none when it does not serve them.
+func (h *Host) Fields(ctx context.Context, settings map[string]string) ([]plugin.Field, error) {
+	var r plugin.FieldsResult
+	if err := h.call(ctx, plugin.FeatureFields, plugin.FieldsParams{Settings: orEmptyMap(settings)}, &r); err != nil {
+		return nil, err
+	}
+	// A password field would not be hidden: Lorek knows the password
+	// fields of a type from initialize only.
+	fields := []plugin.Field{}
+	for _, f := range r.Fields {
+		if f.Type == plugin.FieldPassword {
+			f.Type = plugin.FieldText
+		}
+		fields = append(fields, f)
+	}
+	return fields, nil
+}
+
+// call sends a request that needs no instance: one of the optional features,
+// which the plugin must have named in initialize.
+func (h *Host) call(ctx context.Context, feature string, params, out any) error {
+	info, err := h.Info(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(info.Features, feature) {
+		return fmt.Errorf("%w: plugin %s does not serve %s", source.ErrInvalid, h.typ, feature)
+	}
+	h.mu.Lock()
+	h.inflight++
+	h.mu.Unlock()
+	defer h.release(nil)
+	p, err := h.process(ctx)
+	if err != nil {
+		return err
+	}
+	return p.call(ctx, feature, params, out)
+}
+
+func orEmptyMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
 }
 
 // release ends a request of in (nil for one without an instance).

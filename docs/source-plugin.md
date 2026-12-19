@@ -93,8 +93,13 @@ Lorek 的線上來源由「來源外掛」提供。外掛是一個獨立的程�
 ```
 
 - `protocol` 必須回 `1`，不同的話 Lorek 會停止這個外掛。
-- 欄位 `type`：`text`、`url`（網頁會檢查以 http(s):// 開頭）、`password`（不會回傳給瀏覽器）。
+- 欄位 `type`：
+  - `text`、`url`（網頁會檢查以 http(s):// 開頭）、`password`（不會回傳給瀏覽器）。
+  - `select`：從 `options` 選一個。`multiselect`：從 `options` 選多個，值是所選值的 JSON 陣列，例如 `"[\"a\",\"b\"]"`。`options` 的每一項是 `{ "value", "label", "detail"（選填） }`。
+  - `bool`：勾選框，值是 `"true"` 或 `"false"`。
+- `text` 欄位可以加 `"suggest": true`：使用者輸入時，網頁用 `suggest` 向外掛要建議的值（見 4.8）。
 - 所有設定值都是字串；選填欄位沒填時不會出現在 `settings` 裡。
+- `features`（選填）列出外掛支援的選用方法：`suggest`、`fields`（見 4.8）。
 - Lorek 會快取這個結果，外掛重新啟動前不會再問。
 
 ### 4.2 `open` / `close`
@@ -230,6 +235,37 @@ result 是下面兩種之一：
 - `shutdown`：外掛應該盡快結束。之後標準輸入會被關閉；讀到 EOF 也應該結束。
 - `$/cancelRequest`：`{ "id": 3 }`。Lorek 不再需要這個請求的結果（例如使用者翻頁了）。外掛應該停止處理；之後回不回應都可以，Lorek 會忽略。
 
+### 4.8 設定表單：`suggest` / `fields`（選用）
+
+外掛在 `initialize` 的 `features` 列出的方法，設定頁才會使用。兩者都在使用者編輯來源設定時呼叫，不屬於任何 instance；`settings` 是表單目前填的值（編輯既有來源時，隱藏的密碼已換回存著的值）。
+
+`suggest`：標記 `"suggest": true` 的欄位，在使用者輸入時要建議的值。
+
+```jsonc
+// params
+{ "key": "package", "query": "nhent", "settings": { "repo": "https://example.com/index.json" } }
+// result
+{ "options": [ { "value": "eu.kanade.tachiyomi.extension.all.nhentai", "label": "NHentai", "detail": "all/en/ja/zh・1.4.1" } ] }
+```
+
+使用者選了一項時，網頁把欄位設為 `value`；新增來源且還沒改過名稱時，也把來源名稱設為 `label`。
+
+`fields`：依已填的設定，回傳要多顯示的欄位，例如所選項目自己的選項。外掛的必填欄位都填了之後，網頁才會詢問，之後這些欄位一改就再問一次。
+
+```jsonc
+// params
+{ "settings": { "repo": "https://example.com/index.json", "package": "eu.kanade.tachiyomi.extension.all.nhentai" } }
+// result
+{ "fields": [
+  { "key": "pref.lang", "label": "顯示語言", "type": "select", "default": "en", "options": [ { "value": "zh", "label": "中文" }, { "value": "en", "label": "English" } ] },
+  { "key": "pref.blur", "label": "模糊封面", "type": "bool", "default": "false" }
+] }
+```
+
+- 這些欄位的值和其他設定一起存在來源的 `settings`，在 `open` 時送給外掛。儲存時，只留下 `initialize` 與這次 `fields` 列出的欄位的值。
+- 不可以是 `password`：Lorek 只依 `initialize` 得知要隱藏哪些值，這裡的 `password` 會當成 `text`。
+- 回應可能要花一點時間（例如外掛要先下載東西），網頁會顯示讀取中。
+
 ## 5. 錯誤
 
 錯誤回應的 `code` 決定 Lorek 怎麼回報：
@@ -270,6 +306,7 @@ func main() {
 - 若實作 `plugin.Locator`，`cover`／`page` 會回傳圖片網址；否則讀出 `Cover`／`OpenPage` 的內容以 base64 回傳。`plugin.AssetLocator` 之於 `asset`／`Asset` 也一樣。
 - 想把外掛加進 `lorek-sources`，在 `cmd/lorek-sources/main.go` 的 `sources` 登記一個 `plugin.Plugin` 即可。
 - 回傳 `source.ErrNotFound`、`source.ErrInvalid`、`source.ErrWrongKind`、`*source.RemoteError` 會自動對應到錯誤碼；其他錯誤視為 `remote`。
+- `Plugin` 設了 `Suggest`、`Fields` 時，會自動列在 `features` 並回應 `suggest`、`fields`。
 - `Serve` 會把 `os.Stdout` 改指向標準錯誤，避免誤印的內容破壞協定。
 
 ## 7. 手動測試

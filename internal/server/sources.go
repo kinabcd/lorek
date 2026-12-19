@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kinabcd/lorek/internal/config"
+	"github.com/kinabcd/lorek/internal/pluginhost"
 	"github.com/kinabcd/lorek/pkg/plugin"
 )
 
@@ -25,6 +26,8 @@ type sourceTypeInfo struct {
 	ID       string         `json:"id"`
 	Name     string         `json:"name"`
 	Settings []plugin.Field `json:"settings"`
+	// Features are the optional methods of the plugin: suggest, fields.
+	Features []string `json:"features,omitempty"`
 	// Error says why the plugin could not be asked for its settings.
 	Error string `json:"error,omitempty"`
 }
@@ -45,6 +48,7 @@ func (s *Server) listSourceTypes(w http.ResponseWriter, r *http.Request) {
 				t.Error = err.Error()
 			} else {
 				t.Settings = info.Settings
+				t.Features = info.Features
 				if t.Name == "" {
 					t.Name = info.Name
 				}
@@ -208,6 +212,66 @@ func (s *Server) testSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"catalogs": catalogs, "categories": categories})
+}
+
+// settingsRequest is the settings form of a source as filled in so far.
+// Source is the ID of the stored source it edits, if any, whose values sent
+// as keepPassword are put back.
+type settingsRequest struct {
+	Source   string            `json:"source,omitempty"`
+	Key      string            `json:"key,omitempty"`
+	Query    string            `json:"query,omitempty"`
+	Settings map[string]string `json:"settings"`
+}
+
+// settingsHost decodes a settingsRequest for the type in the path.
+func (s *Server) settingsHost(w http.ResponseWriter, r *http.Request) (*settingsRequest, *pluginhost.Host, bool) {
+	var req settingsRequest
+	if !decode(w, r, &req) {
+		return nil, nil, false
+	}
+	typ := r.PathValue("type")
+	h := s.hosts[typ]
+	if h == nil {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown source type %q", typ))
+		return nil, nil, false
+	}
+	req.Settings = unmask([]config.Source{{ID: req.Source, Type: typ, Settings: req.Settings}}, s.config().Sources)[0].Settings
+	return &req, h, true
+}
+
+// suggestSetting asks a plugin for the values of a field that match what
+// is typed.
+func (s *Server) suggestSetting(w http.ResponseWriter, r *http.Request) {
+	req, h, ok := s.settingsHost(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	defer cancel()
+	opts, err := h.Suggest(ctx, req.Key, req.Query, req.Settings)
+	if err != nil {
+		remoteFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, plugin.SuggestResult{Options: opts})
+}
+
+// settingFields asks a plugin for the fields that the settings filled in
+// so far add.
+func (s *Server) settingFields(w http.ResponseWriter, r *http.Request) {
+	req, h, ok := s.settingsHost(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	defer cancel()
+	fields, err := h.Fields(ctx, req.Settings)
+	if err != nil {
+		remoteFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, plugin.FieldsResult{Fields: fields})
 }
 
 // saveConfig validates and stores c, putting back the settings sent as
