@@ -53,7 +53,8 @@ export class LorekSeriesPage extends LitElement {
   @state() accessor upds: Record<string, UpdateInfo> = {};
   // book being checked
   @state() accessor checking = "";
-  @state() accessor hasRemotes = false;
+  // the online sources, once known: their names, and whether there is any
+  @state() accessor remotes: Record<string, string> | null = null;
   @state() accessor busy = false;
   // books whose hidden chapters are listed (manage mode)
   @state() accessor showHidden = new Set<string>();
@@ -379,11 +380,17 @@ export class LorekSeriesPage extends LitElement {
     try {
       this.series = await api.getSeries(this.sid);
       this.loadUpdates();
-      if (this.series.books.some((b) => b.type === "comic") && !this.hasRemotes) api.listRemotes().then((r) => (this.hasRemotes = r.length > 0), () => {});
+      if (!this.remotes) api.listRemotes().then((r) => (this.remotes = Object.fromEntries(r.map((x) => [x.id, x.name]))), () => {});
       document.title = `${this.series.name} - Lorek`;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     }
+  }
+
+  // sourceName is the name of online source id, or id until the names are
+  // known or when it is gone.
+  private sourceName(id: string): string {
+    return this.remotes?.[id] || id;
   }
 
   private loadUpdates() {
@@ -489,7 +496,7 @@ export class LorekSeriesPage extends LitElement {
   private renderFollow(f: SeriesFollow) {
     const u = this.upds[followKey(f)];
     const gone = !!u && !u.sourceName;
-    const name = u ? u.sourceName || `${f.source}（已移除）` : f.source;
+    const name = u ? u.sourceName || `${f.source}（已移除）` : this.sourceName(f.source);
     const link = gone
       ? html`<span class="muted">${name}</span>`
       : html`<a class="link" href=${href("remote", f.source, "series", f.id)}>${u?.error ? "⚠ " : ""}${name}・線上章節</a>`;
@@ -561,7 +568,7 @@ export class LorekSeriesPage extends LitElement {
     if (u && !u.sourceName) {
       return html`<span class="link-src muted" title=${b.type === "comic" ? "上游來源已從設定中移除，可在管理模式解除後新增其他來源" : "上游來源已從設定中移除"}>🔗 ${o.source}（已移除）</span>`;
     }
-    const name = u?.sourceName || o.source;
+    const name = u?.sourceName || this.sourceName(o.source);
     return html`<a class="link link-src" href=${href("remote", o.source, "series", o.id)} title=${u?.error ? `上次檢查失敗：${u.error}` : ""}>
       ${u?.error ? "⚠ " : "🔗 "}${name}
     </a>`;
@@ -571,7 +578,7 @@ export class LorekSeriesPage extends LitElement {
     const o = b.origin!;
     const u = this.upds[b.id];
     const gone = !!u && !u.sourceName;
-    const name = u ? u.sourceName || `${o.source}（已移除）` : o.source;
+    const name = u ? u.sourceName || `${o.source}（已移除）` : this.sourceName(o.source);
     const when = (t?: string) => (t ? relTime(t) : "");
     let note = "";
     if (u?.error) note = `上次檢查失敗（${when(u.tried)}）：${u.error}`;
@@ -712,7 +719,10 @@ export class LorekSeriesPage extends LitElement {
 
   private async renameBook(b: Book) {
     const name = await promptDialog("改名", "本的名稱", b.id === "-" ? "" : b.title);
-    if (name) await this.run(() => api.renameBook(this.sid, b.id, name));
+    if (!name) return;
+    await this.run(() => api.renameBook(this.sid, b.id, name));
+    // The automatic update of a linked book is kept under its ID.
+    if (b.origin) this.loadUpdates();
   }
 
   private async deleteBook(b: Book) {
@@ -930,7 +940,7 @@ export class LorekSeriesPage extends LitElement {
                     <button class="btn sm" @click=${() => this.importArticles(b)}>匯入 md/txt</button>`
                 : html`<button class="btn sm" @click=${() => this.uploadCBZ(b)}>↑ 上傳 cbz</button>
                     <button class="btn sm" @click=${() => this.uploadImages(b)}>上傳圖片建立新章</button>`}
-              ${!b.origin && b.type === "comic" && this.hasRemotes
+              ${!b.origin && b.type === "comic" && Object.keys(this.remotes ?? {}).length
                 ? html`<button class="btn sm" @click=${() => this.relink(b)}>🔗 新增來源</button>`
                 : ""}
               <button class="btn sm" @click=${() => this.renameBook(b)}>${single ? "改名為…" : "改名"}</button>
