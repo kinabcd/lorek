@@ -2,7 +2,7 @@ import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { DownloadJob, RemoteChapter, RemoteSeries } from "../api.ts";
-import { copyDialog, menuDialog, promptCheckDialog } from "../components/dialog.ts";
+import { copyDialog, promptCheckDialog } from "../components/dialog.ts";
 import { onDownloadEvent, onSeriesEvent } from "../events.ts";
 import { href } from "../router.ts";
 import { theme } from "../styles.ts";
@@ -391,14 +391,25 @@ export class LorekRemoteSeries extends LitElement {
     }
   }
 
-  // copyLink shows the link that makes a bookshelf series follow this
-  // series of several books: pasted in its manage mode, next to 追蹤.
+  // copyLink shows the link of this series: for a series of several books
+  // it makes a bookshelf series follow it, pasted in its manage mode next to
+  // 追蹤; for a comic of one book it links a bookshelf book to it.
   private copyLink = () => {
+    const s = this.series!;
+    if (volumed(s)) {
+      void copyDialog(
+        "複製追蹤連結",
+        "到書架上的系列按「管理」，在「追蹤」按「＋ 新增追蹤」，貼上這串文字。",
+        api.remoteLink(this.rid, this.sid),
+        `之後這部作品新增的${bookWord(s)}，會自動在那個系列建立並下載。也可以在某一本的「🔗 新增來源」貼上，把書架上既有的一本連結到這裡。`,
+      );
+      return;
+    }
     void copyDialog(
-      "複製追蹤連結",
-      "到書架上的系列按「管理」，在「追蹤」按「＋ 新增追蹤」，貼上這串文字。",
+      "複製連結",
+      "到書架上的系列按「管理」，在既有那一本按「🔗 新增來源」貼上；或按「＋ 新增本」貼到「線上的本」，新增一本。",
       api.remoteLink(this.rid, this.sid),
-      `之後這部作品新增的${bookWord(this.series!)}，會自動在那個系列建立並下載。`,
+      "連結後這部作品的章節就會下載到那一本，自動追更也會放在那裡。",
     );
   };
 
@@ -421,25 +432,7 @@ export class LorekRemoteSeries extends LitElement {
       await this.createLocal("建立新的小說系列", volumedHint);
       return;
     }
-    const several = s.books.length > 1;
-    menuDialog("加入書架", [
-      {
-        label: "建立新的漫畫系列",
-        run: () => this.createLocal("建立新的漫畫系列", several ? volumedHint : "會帶入名稱、作者、標籤、簡介與封面；沒有勾選下載時，章節之後再挑選下載。"),
-      },
-      {
-        label: "連結到書架上既有的一本",
-        run: () =>
-          void copyDialog(
-            "連結到既有的一本",
-            "複製下面這串文字，到書架上那個系列的「管理」→ 那一本的「🔗 新增來源」，貼到「貼上連結」欄位。",
-            api.remoteLink(this.rid, this.sid),
-            several
-              ? "這部作品有多本，貼上後再選要連結哪一本；也可以複製下面各本旁的「🔗 複製連結」，貼上時就直接選好那一本。"
-              : "連結後這部作品的章節就會下載到那一本，自動追更也會放在那裡。",
-          ),
-      },
-    ]);
+    await this.createLocal("建立新的漫畫系列", volumed(s) ? volumedHint : "會帶入名稱、作者、標籤、簡介與封面；沒有勾選下載時，章節之後再挑選下載。");
   }
 
   private async toggleFinished(c: RemoteChapter) {
@@ -548,8 +541,8 @@ export class LorekRemoteSeries extends LitElement {
           <div class="info">
             <div class="dhead">
               <h1 class="grow">${s.name}</h1>
-              ${volumed(s)
-                ? html`<button class="btn" title=${`複製這部作品的連結，到書架上的系列追蹤它的新${bookWord(s)}`} @click=${this.copyLink}>🔗<span class="d-only">&nbsp;複製連結</span></button>`
+              ${canDownload
+                ? html`<button class="btn" title=${volumed(s) ? `複製這部作品的連結，到書架上的系列追蹤它的新${bookWord(s)}` : "複製這部作品的連結，到書架上連結既有的一本或新增一本"} @click=${this.copyLink}>🔗<span class="d-only">&nbsp;複製連結</span></button>`
                 : ""}
               <button class="btn" ?disabled=${this.refreshing} @click=${() => this.load(true)} title="重新向來源取得章節">⟳<span class="d-only">&nbsp;${this.refreshing ? "更新中…" : "更新"}</span></button>
             </div>
@@ -595,7 +588,7 @@ export class LorekRemoteSeries extends LitElement {
           (g, i) => html`<div class="card vol">
             <div class="vol-head">
               <h3>${groups.length > 1 ? g.title : "章節"}</h3>
-              ${canDownload
+              ${canDownload && volumed(s)
                 ? html`<button class="btn sm ghost" title="複製這一本的連結，到書架上的系列新增一本追蹤它" @click=${() => this.copyBookLink(g.id, groups.length > 1 ? g.title : s.name)}>🔗 複製連結</button>`
                 : ""}
               ${this.picking && groups.length > 1 && g.chapters.some((c) => !c.downloaded)
