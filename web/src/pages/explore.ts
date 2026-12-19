@@ -26,6 +26,9 @@ const cache = new Map<string, Results>();
 const catalogCache = new Map<string, { catalogs: Catalog[]; categories: Category[] }>();
 const lastCatalog = "lorek.explore.catalog";
 const hideLocalKey = "lorek.explore.hideLocal";
+// whether "download every chapter" was ticked last time series were added;
+// shared with the online series page
+const downloadAllKey = "lorek.remote.downloadAll";
 
 export function remoteSeriesHref(rid: string, sid: string): string {
   return href("remote", rid, "series", sid);
@@ -524,22 +527,33 @@ export class LorekExplore extends LitElement {
     return (this.results?.items ?? []).filter((it) => !it.local).map((it) => it.id);
   }
 
-  // addPicked puts every picked series on the bookshelf and downloads all
-  // of its chapters, one series after another.
+  // addPicked puts every picked series on the bookshelf, one after another,
+  // downloading all of its chapters when that box is ticked.
   private async addPicked() {
     const ids = [...(this.selected ?? [])];
     if (!ids.length) return;
     const rid = this.rid;
     const def = !this.sources?.find((x) => x.id === rid)?.noAutoUpdate;
-    const r = await confirmCheckDialog(`加入 ${ids.length} 部到書架`, "加入書架並下載所有章節。", { label: "自動追更", checked: def }, { ok: "加入並下載" });
+    const r = await confirmCheckDialog(
+      `加入 ${ids.length} 部到書架`,
+      "每一部各建立一個新的系列，帶入名稱、作者、標籤、簡介與封面。",
+      [
+        { label: "下載所有章節", checked: localStorage.getItem(downloadAllKey) === "1" },
+        { label: "自動追更", checked: def },
+      ],
+      { ok: "加入書架" },
+    );
     if (!r) return;
+    const [all = false, auto = def] = r.checks;
+    localStorage.setItem(downloadAllKey, all ? "1" : "");
     let ok = 0;
     const failed: string[] = [];
     const names = new Map((this.results?.items ?? []).map((it) => [it.id, it.name]));
     for (const [i, id] of ids.entries()) {
       this.adding = `加入中 ${i + 1}/${ids.length}…`;
       try {
-        await api.downloadAll(rid, id, r.checked);
+        if (all) await api.downloadAll(rid, id, auto);
+        else await api.addRemote(rid, id, "", auto);
         ok++;
       } catch (e) {
         failed.push(`${names.get(id) ?? id}：${e instanceof Error ? e.message : String(e)}`);
@@ -549,7 +563,7 @@ export class LorekExplore extends LitElement {
     this.selected = null;
     await this.refreshLinks();
     if (failed.length) showError(new Error(`${ok} 部已加入，${failed.length} 部失敗：\n${failed.join("\n")}`));
-    else toast(`已加入書架並開始下載 ${ok} 部`);
+    else toast(all ? `已加入書架並開始下載 ${ok} 部` : `已加入書架 ${ok} 部`);
   }
 
   private renderPickbar() {
@@ -563,12 +577,12 @@ export class LorekExplore extends LitElement {
         <button class="btn sm" ?disabled=${!!this.adding || !all.length}
           @click=${() => (this.selected = allOn ? new Set() : new Set([...sel, ...all]))}>${allOn ? "全不選" : "全選已載入"}</button>
         <button class="btn sm" ?disabled=${!!this.adding} @click=${() => (this.selected = null)}>取消</button>
-        <button class="btn sm primary" ?disabled=${!!this.adding || !sel.size} @click=${this.addPicked}>加入書架並下載</button>
+        <button class="btn sm primary" ?disabled=${!!this.adding || !sel.size} @click=${this.addPicked}>加入書架…</button>
       </div>`;
   }
 
   private pickChip() {
-    return html`<span class="chip ${this.selected ? "on" : ""}" @click=${() => !this.adding && (this.selected = this.selected ? null : new Set())}>☑ 多選</span>`;
+    return html`<span class="chip ${this.selected ? "on" : ""}" @click=${() => !this.adding && (this.selected = this.selected ? null : new Set())}>☑ 選取</span>`;
   }
 
   private toggleHideLocal() {

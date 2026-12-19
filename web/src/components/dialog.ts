@@ -214,35 +214,49 @@ export function confirmDialog(heading: string, message: string, opts: ConfirmOpt
   }).then((v) => v === true);
 }
 
-// confirmCheckDialog is confirmDialog with a checkbox under the message. It
-// resolves to whether the box was ticked, or null when cancelled.
+// confirmCheckDialog is confirmDialog with checkboxes under the message. It
+// resolves to whether the boxes were ticked (checked is the first, checks
+// all of them), or null when cancelled.
 export function confirmCheckDialog(
   heading: string,
   message: string,
-  check: { label: string; checked: boolean },
+  check: { label: string; checked: boolean } | { label: string; checked: boolean }[],
   opts: Pick<ConfirmOptions, "ok" | "danger"> = {},
-): Promise<{ checked: boolean } | null> {
+): Promise<{ checked: boolean; checks: boolean[] } | null> {
+  const checks = Array.isArray(check) ? check : [check];
   return open(heading, (close, dlg) => {
     const p = document.createElement("div");
     p.style.lineHeight = "1.6";
     p.style.whiteSpace = "pre-wrap";
     p.textContent = message;
-    const row = document.createElement("label");
-    Object.assign(row.style, { display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" });
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.checked = check.checked;
-    row.append(box, document.createTextNode(check.label));
-    dlg.append(p, row);
+    dlg.append(p);
+    const boxes = checks.map((c) => {
+      const row = document.createElement("label");
+      Object.assign(row.style, { display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" });
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = c.checked;
+      row.append(box, document.createTextNode(c.label));
+      dlg.append(row);
+      return box;
+    });
+    const result = () => ({ checked: !!boxes[0]?.checked, checks: boxes.map((b) => b.checked) });
     dlg.append(
       button("取消", "", () => close(null)),
-      button(opts.ok ?? "確定", opts.danger ? "danger" : "primary", () => close({ checked: box.checked })),
+      button(opts.ok ?? "確定", opts.danger ? "danger" : "primary", () => close(result())),
     );
-  }).then((v) => (v && typeof v === "object" ? (v as { checked: boolean }) : null));
+  }).then((v) => (v && typeof v === "object" ? (v as { checked: boolean; checks: boolean[] }) : null));
 }
 
 export function promptDialog(heading: string, label: string, value = "", hint = ""): Promise<string | null> {
   return promptCheckDialog(heading, label, value, hint).then((r) => r?.value ?? null);
+}
+
+// A checkbox of a dialog. Ticking one of a group unticks the others.
+export interface CheckOption {
+  label: string;
+  checked: boolean;
+  group?: string;
 }
 
 // promptCheckDialog is promptDialog with checkboxes under the input, when
@@ -252,7 +266,7 @@ export function promptCheckDialog(
   label: string,
   value = "",
   hint = "",
-  check?: { label: string; checked: boolean } | { label: string; checked: boolean }[],
+  check?: CheckOption | CheckOption[],
 ): Promise<{ value: string; checked: boolean; checks: boolean[] } | null> {
   const checks = check ? (Array.isArray(check) ? check : [check]) : [];
   const boxes: HTMLInputElement[] = [];
@@ -286,6 +300,14 @@ export function promptCheckDialog(
       const b = document.createElement("input");
       b.type = "checkbox";
       b.checked = c.checked;
+      if (c.group) {
+        b.addEventListener("change", () => {
+          if (!b.checked) return;
+          checks.forEach((o, i) => {
+            if (o.group === c.group && boxes[i] !== b) boxes[i]!.checked = false;
+          });
+        });
+      }
       boxes.push(b);
       row.append(b, document.createTextNode(c.label));
       box.append(row);
