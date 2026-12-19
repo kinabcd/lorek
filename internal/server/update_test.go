@@ -31,10 +31,11 @@ func TestAutoUpdate(t *testing.T) {
 	getInfo := func() updateInfo {
 		var list []updateInfo
 		e.json("GET", "/api/series/"+url.PathEscape(job.Local)+"/updates", nil, &list)
-		if len(list) != 1 {
+		// The follow of the series, then its book.
+		if len(list) != 2 || list[1].Book != "-" {
 			t.Fatalf("updates %+v", list)
 		}
-		return list[0]
+		return list[1]
 	}
 
 	info := getInfo()

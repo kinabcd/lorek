@@ -367,6 +367,8 @@ type remoteChapterInfo struct {
 type remoteBook struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+	// Local is the book of the bookshelf series linked to it, if any.
+	Local string `json:"local,omitempty"`
 }
 
 type remoteSeriesResponse struct {
@@ -417,7 +419,13 @@ func (s *Server) remoteSeries(w http.ResponseWriter, r *http.Request, rm *remote
 		}
 	}
 	for _, b := range d.Books {
-		resp.Books = append(resp.Books, remoteBook{b.ID, b.Title})
+		rb := remoteBook{ID: b.ID, Title: b.Title}
+		if local != nil {
+			if lb := local.OriginBook(rm.cfg.ID, sid, b.ID); lb != nil {
+				rb.Local = lb.ID
+			}
+		}
+		resp.Books = append(resp.Books, rb)
 		for _, u := range b.Units {
 			c := remoteChapterInfo{Unit: u, Book: b.ID}
 			if resp.Progress != nil {

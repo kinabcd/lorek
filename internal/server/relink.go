@@ -167,18 +167,18 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		remoteFail(w, err)
 		return
 	}
-	// A comic of several books is linked one book at a time.
-	rbook := ""
-	if len(d.Books) > 1 {
-		if req.Book == "" || req.Book == source.OnlineBook {
+	// A book is linked to one book there: the only one, or the one asked.
+	rbook := req.Book
+	if rbook == "" {
+		if len(d.Books) != 1 {
 			writeError(w, http.StatusBadRequest, "這部線上漫畫有多本，請選擇要連結哪一本")
 			return
 		}
-		if !slices.ContainsFunc(d.Books, func(b source.Book) bool { return b.ID == req.Book }) {
-			writeError(w, http.StatusNotFound, "線上漫畫沒有這一本")
-			return
-		}
-		rbook = req.Book
+		rbook = d.Books[0].ID
+	}
+	if !slices.ContainsFunc(d.Books, func(b source.Book) bool { return b.ID == rbook }) {
+		writeError(w, http.StatusNotFound, "線上漫畫沒有這一本")
+		return
 	}
 	if lb := ls.OriginBook(req.Source, d.ID, rbook); lb != nil && lb.ID != book.ID {
 		writeError(w, http.StatusConflict, "這部線上漫畫已連結到這個系列的「"+lb.Title+"」")
@@ -192,7 +192,7 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	}
 	var remote []source.Unit
 	for _, b := range d.Books {
-		if rbook == "" || b.ID == rbook {
+		if b.ID == rbook {
 			remote = append(remote, b.Units...)
 		}
 	}
@@ -223,11 +223,7 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// What is there now is the starting point of the automatic update.
-	if rbook == "" {
-		s.markChecked(req.Source, d.ID, d)
-	} else {
-		s.startFrom(req.Source, d, func(b source.Book) bool { return b.ID == rbook })
-	}
+	s.startFrom(req.Source, d, func(b source.Book) bool { return b.ID == rbook })
 	info := s.updateInfo(res.Series.FindBook(book.ID))
 	res.Info = &info
 	writeJSON(w, http.StatusOK, res)

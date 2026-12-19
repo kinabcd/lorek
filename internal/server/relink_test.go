@@ -150,7 +150,8 @@ func TestBookSources(t *testing.T) {
 	for _, u := range list {
 		byBook[u.Book] = u
 	}
-	if len(list) != 2 || byBook["本篇"].SourceName != "家裡" || byBook["外傳"].SourceName != "NAS" {
+	// The follow of the series, and each book.
+	if len(list) != 3 || byBook["本篇"].SourceName != "家裡" || byBook["外傳"].SourceName != "NAS" {
 		t.Fatalf("updates %+v", list)
 	}
 	// A new chapter upstream goes into each book from its own source.
@@ -187,11 +188,23 @@ func TestAddRemote(t *testing.T) {
 	e := newEnv(t)
 	fake := fakeSuwayomi(t)
 	e.json("PUT", "/api/sources", []config.Source{suwa("home", "家裡", fake.URL, true)}, nil)
+	// A comic of one book is added as any other: following it, with its
+	// book, "-", right away when asked.
 	var ser library.Series
 	if resp := e.json("POST", "/api/remote/home/series/7/add", addRequest{Folder: "勇者"}, &ser); resp.StatusCode != 201 {
 		t.Fatalf("add: %d", resp.StatusCode)
 	}
-	if len(ser.Books) != 1 || fileUnits(&ser.Books[0]) != 0 || len(ser.Books[0].Units) != 2 || ser.Books[0].Origin == nil || ser.Books[0].Origin.ID != "7" {
+	if len(ser.Books) != 0 || ser.FollowOf("home", "7") == nil {
+		t.Fatalf("added %+v", ser)
+	}
+	if resp := e.json("DELETE", "/api/series/"+url.PathEscape(ser.ID), nil, nil); resp.StatusCode != 204 {
+		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+	ser = library.Series{}
+	if resp := e.json("POST", "/api/remote/home/series/7/add", addRequest{Folder: "勇者", Books: true}, &ser); resp.StatusCode != 201 {
+		t.Fatalf("add with its book: %d", resp.StatusCode)
+	}
+	if len(ser.Books) != 1 || ser.Books[0].ID != "-" || fileUnits(&ser.Books[0]) != 0 || len(ser.Books[0].Units) != 2 || ser.Books[0].Origin == nil || ser.Books[0].Origin.ID != "7" {
 		t.Fatalf("added %+v", ser.Books)
 	}
 	if resp := e.json("POST", "/api/remote/home/series/7/add", addRequest{Folder: "勇者2"}, nil); resp.StatusCode != 409 {

@@ -468,7 +468,7 @@ export class LorekSeriesPage extends LitElement {
       "新增追蹤",
       "線上作品的連結",
       "",
-      "到線上小說，或有多本的線上漫畫的作品頁按「🔗 複製連結」，貼在這裡。之後那部作品新增的卷或本，會自動在這個系列建立並下載。",
+      "到線上作品頁按標題旁的「🔗 複製連結」，貼在這裡。之後那部作品新增的卷或本，會自動在這個系列建立並下載。",
     );
     if (!text) return;
     const l = api.parseRemoteLink(text);

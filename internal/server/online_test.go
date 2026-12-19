@@ -176,8 +176,8 @@ func TestAddAutoUpdate(t *testing.T) {
 	if resp := e.json("POST", "/api/remote/home/series/7/add", addRequest{Folder: "勇者"}, &ls); resp.StatusCode != 201 {
 		t.Fatalf("add: %d", resp.StatusCode)
 	}
-	if o := ls.Books[0].Origin; o == nil || !o.NoAutoUpdate {
-		t.Fatalf("added with the source default: %+v", o)
+	if f := ls.FollowOf("home", "7"); len(ls.Books) != 0 || f == nil || !f.NoAutoUpdate {
+		t.Fatalf("added with the source default: %+v", ls)
 	}
 	if resp := e.json("DELETE", "/api/series/"+url.PathEscape(ls.ID), nil, nil); resp.StatusCode != 204 {
 		t.Fatalf("delete: %d", resp.StatusCode)

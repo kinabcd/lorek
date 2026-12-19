@@ -400,14 +400,11 @@ func (s *Server) jobBook(j *Job) (string, error) {
 }
 
 // jobVolumes reports whether job j makes the book it fills when ls has none
-// linked to its remote book: a volume of a novel, or a book of a comic of
-// several (see volumed).
+// linked to its remote book: every job does, but those saved by versions
+// that made only the books of novels so.
 func (s *Server) jobVolumes(j *Job, ls *library.Series) bool {
-	switch j.Kind {
-	case source.KindNovel:
+	if j.Kind != "" {
 		return true
-	case source.KindComic:
-		return j.remoteBook() != ""
 	}
 	return s.jobNovel(j, ls)
 }
@@ -441,7 +438,11 @@ func (s *Server) knownBook(j *Job, ls *library.Series) string {
 // book rbook of remote series id.
 func (s *Server) addVolume(ls *library.Series, kind library.Kind, rid, id, rbook, title string) (*library.Series, string, error) {
 	title = strings.TrimSpace(title)
-	if title == "" || title == source.OnlineBook {
+	switch {
+	case rbook == source.OnlineBook && len(ls.Books) == 0:
+		// The only book of a series is "-", as when it was on the bookshelf.
+		title = source.OnlineBook
+	case title == "" || title == source.OnlineBook:
 		title = ls.Name
 	}
 	var err error
@@ -493,15 +494,6 @@ func downloadable(d *source.SeriesDetail) error {
 	return nil
 }
 
-// volumed reports whether the books of d go into bookshelf books one by one,
-// each made when its first chapter is downloaded, with the series following
-// d for the books it adds later: novels, whose books are volumes, and comics
-// of several books. A comic of one book goes into one bookshelf book linked
-// to the whole of it.
-func volumed(d *source.SeriesDetail) bool {
-	return d.Kind == source.KindNovel || len(d.Books) > 1
-}
-
 var (
 	errNoBook    = errors.New("書架上找不到要放章節的本")
 	errQueueFull = errors.New("下載佇列已滿")
@@ -517,8 +509,6 @@ func (s *Server) queueJob(rm *remote, d *source.SeriesDetail, ls *library.Series
 	bid := ""
 	if lb := ls.OriginBook(rm.cfg.ID, d.ID, rb.ID); lb != nil {
 		bid = lb.ID
-	} else if !volumed(d) {
-		return Job{}, errNoBook
 	}
 	name := d.Name
 	if len(d.Books) > 1 && rb.Title != "" {
@@ -596,11 +586,10 @@ func numberSameTitles(all, chapters []source.Unit) []source.Unit {
 	return out
 }
 
-// createLocal creates the bookshelf series for a remote series. A comic of
-// one book gets its "-" book linked; a novel, or a comic of several books,
-// starts with no book and follows the remote series: its books come with the
-// chapters downloaded (see volumed). auto tells whether the series is
-// updated automatically.
+// createLocal creates the bookshelf series for a remote series. It starts
+// with no book and follows the remote series: a book is made for each of its
+// books when a chapter of it is downloaded, or right away when asked. auto
+// tells whether the series is updated automatically.
 func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDetail, folder string, auto bool) (*library.Series, error) {
 	if folder == "" {
 		folder = d.Name
@@ -626,27 +615,12 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 	if err != nil {
 		return nil, err
 	}
-	volumes := volumed(d)
-	if !volumes {
-		ls, err = s.lib.Link(ls.ID, source.OnlineBook, rm.cfg.ID, d.ID, "", nil)
-		if err == nil && !auto {
-			ls, err = s.lib.SetAutoUpdate(ls.ID, source.OnlineBook, false)
-		}
-	} else {
-		// The empty "-" CreateSeries made is not needed.
-		if ls, err = s.lib.DeleteBook(ls.ID, source.OnlineBook); err == nil {
-			ls, err = s.lib.Follow(ls.ID, library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !auto})
-		}
+	// The empty "-" CreateSeries made is not needed.
+	if ls, err = s.lib.DeleteBook(ls.ID, source.OnlineBook); err == nil {
+		ls, err = s.lib.Follow(ls.ID, library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !auto})
 	}
 	if err != nil {
 		return nil, err
-	}
-	if !volumes {
-		s.saveCatalog(rm.cfg.ID, d.ID, d)
-		s.moveIn(ls.ID, source.OnlineBook)
-		if ls, err = s.lib.Series(ls.ID); err != nil {
-			return nil, err
-		}
 	}
 	if rc, ct, err := rm.src.Cover(ctx, d.ID); err == nil {
 		if with, err := s.lib.SetCover(ls.ID, ct, rc); err == nil {
@@ -663,6 +637,9 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 type addRequest struct {
 	Folder string `json:"folder"`
 	Auto   *bool  `json:"auto,omitempty"` // as in downloadRequest
+	// Books adds a book for each book of the series right away, its chapters
+	// online, instead of when one is downloaded.
+	Books bool `json:"books,omitempty"`
 }
 
 // addRemote puts remote series sid on the bookshelf as a new series linked
@@ -696,6 +673,18 @@ func (s *Server) addRemote(w http.ResponseWriter, r *http.Request, rm *remote) {
 		return
 	}
 	s.markChecked(rm.cfg.ID, sid, d)
+	if req.Books {
+		kind := library.KindComic
+		if d.Kind == source.KindNovel {
+			kind = library.KindNovel
+		}
+		for _, b := range d.Books {
+			if ls, _, err = s.addVolume(ls, kind, rm.cfg.ID, d.ID, b.ID, b.Title); err != nil {
+				fail(w, err)
+				return
+			}
+		}
+	}
 	writeJSON(w, http.StatusCreated, ls)
 }
 

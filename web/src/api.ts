@@ -495,7 +495,8 @@ export interface RemoteSeries {
   status: Status;
   summary: string;
   url: string;
-  books: { id: string; title: string }[];
+  // local is the book of the bookshelf series linked to the book, if any
+  books: { id: string; title: string; local?: string }[];
   chapters: RemoteChapter[];
   progress: Progress | null;
   viewMode: ViewMode | "";
@@ -630,8 +631,9 @@ export const downloadAll = (rid: string, sid: string, auto?: boolean) =>
 // addRemote puts a remote series on the bookshelf as a new series named
 // folder, linked to it, without downloading anything. A novel gets a book
 // for each volume.
-export const addRemote = (rid: string, sid: string, folder: string, auto?: boolean) =>
-  json<Series>("POST", `${rbase(rid, sid)}/add`, { folder, ...(auto === undefined ? {} : { auto }) });
+// With books, a series of several books gets all of them as books at once.
+export const addRemote = (rid: string, sid: string, folder: string, auto?: boolean, books = false) =>
+  json<Series>("POST", `${rbase(rid, sid)}/add`, { folder, ...(auto === undefined ? {} : { auto }), ...(books ? { books } : {}) });
 
 // remoteLink is the text that identifies a remote series for linking a
 // bookshelf book to it: the address of its page here.

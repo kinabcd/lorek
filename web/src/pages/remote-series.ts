@@ -2,7 +2,7 @@ import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { DownloadJob, RemoteChapter, RemoteSeries } from "../api.ts";
-import { copyDialog, promptCheckDialog } from "../components/dialog.ts";
+import { copyDialog, promptCheckDialog, type CheckOption } from "../components/dialog.ts";
 import { onDownloadEvent, onSeriesEvent } from "../events.ts";
 import { href } from "../router.ts";
 import { theme } from "../styles.ts";
@@ -25,17 +25,13 @@ function downloadable(s: RemoteSeries): boolean {
   return s.type === "novel" || s.type === "comic";
 }
 
-// volumed tells whether the series is kept as a bookshelf series following
-// it, with a book for each of its books: novels, and comics of several books.
-function volumed(s: RemoteSeries): boolean {
-  return s.type === "novel" || s.books.length > 1;
-}
-
 // the word for a book of the series
 const bookWord = (s: RemoteSeries) => (s.type === "novel" ? "卷" : "本");
 
 // whether "download every chapter" was ticked last time a series was added
 const downloadAllKey = "lorek.remote.downloadAll";
+// whether "add all books" was ticked last time a series was added
+const addBooksKey = "lorek.remote.addBooks";
 
 // The detail page of an online series (spec §8.3), with chapter downloads
 // into the bookshelf.
@@ -48,6 +44,8 @@ export class LorekRemoteSeries extends LitElement {
   @state() accessor error = "";
   @state() accessor refreshing = false;
   @state() accessor picking = false;
+  // the remote book being added to the bookshelf series
+  @state() accessor addingBook = "";
   @state() accessor picked = new Set<string>();
   @state() accessor newestFirst = localStorage.getItem("lorek.remote.newest") === "1";
   @state() accessor jobs: DownloadJob[] = [];
@@ -107,6 +105,13 @@ export class LorekRemoteSeries extends LitElement {
       .vol {
         margin-top: 22px;
         overflow: hidden;
+      }
+      .listbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 4px 0 10px;
+        font-size: 13px;
       }
       .vol-head {
         display: flex;
@@ -369,15 +374,28 @@ export class LorekRemoteSeries extends LitElement {
   // creates it, downloading every chapter when that box is ticked.
   private async createLocal(heading: string, hint: string) {
     const s = this.series!;
+    const w = bookWord(s);
+    const all = localStorage.getItem(downloadAllKey) === "1";
+    // Its books can be added at once, not downloaded: one or the other.
     const r = await promptCheckDialog(heading, "書架上的資料夾名稱", s.name, hint, [
-      { label: `下載所有章節（${s.chapters.length} 章）`, checked: localStorage.getItem(downloadAllKey) === "1" },
-      { label: volumed(s) ? `自動追更（新${bookWord(s)}與新章節）` : "自動追更", checked: s.source.autoUpdate },
+      { label: `下載所有章節（${s.chapters.length} 章）`, checked: all, group: "add" },
+      {
+        label: s.books.length > 1 ? `加入所有${w}（${s.books.length} ${w}，章節先不下載）` : `先建立這一${w}（章節先不下載）`,
+        checked: !all && localStorage.getItem(addBooksKey) === "1",
+        group: "add",
+      },
+      { label: `自動追更（新${w}與新章節）`, checked: s.source.autoUpdate },
     ]);
     if (!r) return;
+    const books = !!r.checks[1];
     localStorage.setItem(downloadAllKey, r.checked ? "1" : "");
-    const auto = r.checks[1] ?? s.source.autoUpdate;
+    localStorage.setItem(addBooksKey, books ? "1" : "");
+    const auto = r.checks[2] ?? s.source.autoUpdate;
     try {
-      if (r.checked && s.chapters.length) {
+      if (books) {
+        await api.addRemote(this.rid, this.sid, r.value, auto, true);
+        toast(s.books.length > 1 ? `已加入書架，建立了 ${s.books.length} ${w}` : "已加入書架");
+      } else if (r.checked && s.chapters.length) {
         const res = await api.startDownload(this.rid, this.sid, s.chapters.map((c) => c.id), r.value, auto);
         this.jobs = [...this.jobs, ...res.jobs.filter((job) => !this.jobs.some((j) => j.id === job.id))];
         toast(`已加入書架，並開始下載 ${res.jobs.reduce((n, j) => n + j.total, 0)} 章`);
@@ -391,27 +409,34 @@ export class LorekRemoteSeries extends LitElement {
     }
   }
 
-  // copyLink shows the link of this series: for a series of several books
-  // it makes a bookshelf series follow it, pasted in its manage mode next to
-  // 追蹤; for a comic of one book it links a bookshelf book to it.
+  // copyLink shows the link that makes a bookshelf series follow this
+  // series: pasted in its manage mode, next to 追蹤.
   private copyLink = () => {
     const s = this.series!;
-    if (volumed(s)) {
-      void copyDialog(
-        "複製追蹤連結",
-        "到書架上的系列按「管理」，在「追蹤」按「＋ 新增追蹤」，貼上這串文字。",
-        api.remoteLink(this.rid, this.sid),
-        `之後這部作品新增的${bookWord(s)}，會自動在那個系列建立並下載。也可以在某一本的「🔗 新增來源」貼上，把書架上既有的一本連結到這裡。`,
-      );
-      return;
-    }
     void copyDialog(
-      "複製連結",
-      "到書架上的系列按「管理」，在既有那一本按「🔗 新增來源」貼上；或按「＋ 新增本」貼到「線上的本」，新增一本。",
+      "複製追蹤連結",
+      "到書架上的系列按「管理」，在「追蹤」按「＋ 新增追蹤」，貼上這串文字。",
       api.remoteLink(this.rid, this.sid),
-      "連結後這部作品的章節就會下載到那一本，自動追更也會放在那裡。",
+      `之後這部作品新增的${bookWord(s)}，會自動在那個系列建立並下載。也可以在某一${bookWord(s)}的「🔗 新增來源」貼上，把書架上既有的一${bookWord(s)}連結到這裡。`,
     );
   };
+
+  // addBook adds to the bookshelf series of this series a book linked to
+  // book bid, its chapters online.
+  private async addBook(bid: string, title: string) {
+    const s = this.series!;
+    if (!s.local || this.addingBook) return;
+    this.addingBook = bid;
+    try {
+      await api.createBook(s.local, "", "", { source: this.rid, id: this.sid, book: bid });
+      toast(`已把「${title}」加入書架`);
+      await this.load(false);
+    } catch (e) {
+      showError(e);
+    } finally {
+      this.addingBook = "";
+    }
+  }
 
   // copyBookLink shows the link of one book of this series: pasted when
   // adding a book to a bookshelf series, the new book follows it.
@@ -427,12 +452,8 @@ export class LorekRemoteSeries extends LitElement {
   private async addToShelf() {
     const s = this.series!;
     const w = bookWord(s);
-    const volumedHint = `會帶入名稱、作者、標籤、簡介與封面。沒有勾選下載時先建立空的系列，下載章節時才會建立那一${w}；自動追更時，之後來源新增的${w}會自動建立並下載。`;
-    if (s.type === "novel") {
-      await this.createLocal("建立新的小說系列", volumedHint);
-      return;
-    }
-    await this.createLocal("建立新的漫畫系列", volumed(s) ? volumedHint : "會帶入名稱、作者、標籤、簡介與封面；沒有勾選下載時，章節之後再挑選下載。");
+    const hint = `會帶入名稱、作者、標籤、簡介與封面。都沒有勾選時先建立空的系列，下載章節時才會建立那一${w}；自動追更時，之後來源新增的${w}會自動建立並下載。`;
+    await this.createLocal(s.type === "novel" ? "建立新的小說系列" : "建立新的漫畫系列", hint);
   }
 
   private async toggleFinished(c: RemoteChapter) {
@@ -541,7 +562,7 @@ export class LorekRemoteSeries extends LitElement {
             <div class="dhead">
               <h1 class="grow">${s.name}</h1>
               ${canDownload
-                ? html`<button class="btn" title=${volumed(s) ? `複製這部作品的連結，到書架上的系列追蹤它的新${bookWord(s)}` : "複製這部作品的連結，到書架上連結既有的一本或新增一本"} @click=${this.copyLink}>🔗<span class="d-only">&nbsp;複製連結</span></button>`
+                ? html`<button class="btn" title=${`複製這部作品的連結，到書架上的系列追蹤它的新${bookWord(s)}`} @click=${this.copyLink}>🔗<span class="d-only">&nbsp;複製連結</span></button>`
                 : ""}
               <button class="btn" ?disabled=${this.refreshing} @click=${() => this.load(true)} title="重新向來源取得章節">⟳<span class="d-only">&nbsp;${this.refreshing ? "更新中…" : "更新"}</span></button>
             </div>
@@ -583,26 +604,31 @@ export class LorekRemoteSeries extends LitElement {
               </button>
             </div>`
           : ""}
+        <div class="listbar">
+          <span class="muted">${s.chapters.length} 章${groups.length > 1 ? `・${groups.length} ${bookWord(s)}` : ""}</span>
+          <div class="grow"></div>
+          <button class="btn sm" title="章節的排列順序" @click=${() => {
+              this.newestFirst = !this.newestFirst;
+              localStorage.setItem("lorek.remote.newest", this.newestFirst ? "1" : "0");
+            }}>${this.newestFirst ? "新→舊" : "舊→新"}</button>
+          ${s.local && canDownload && s.chapters.length && !this.picking
+            ? html`<button class="btn sm primary" @click=${() => (this.picking = true)}>⬇ 下載章節</button>`
+            : ""}
+        </div>
         ${groups.map(
-          (g, i) => html`<div class="card vol">
+          (g) => html`<div class="card vol">
             <div class="vol-head">
               <h3>${groups.length > 1 ? g.title : "章節"}</h3>
-              ${canDownload && volumed(s)
+              ${canDownload
                 ? html`<button class="btn sm ghost" title="複製這一本的連結，到書架上的系列新增一本追蹤它" @click=${() => this.copyBookLink(g.id, groups.length > 1 ? g.title : s.name)}>🔗 複製連結</button>`
+                : ""}
+              ${s.local && canDownload && !s.books.find((b) => b.id === g.id)?.local
+                ? html`<button class="btn sm" ?disabled=${this.addingBook === g.id} title=${`在書架上的系列新增這一${bookWord(s)}，章節先不下載`} @click=${() => this.addBook(g.id, g.title)}>
+                    ${this.addingBook === g.id ? "加入中…" : "＋ 加入書架"}
+                  </button>`
                 : ""}
               ${this.picking && groups.length > 1 && g.chapters.some((c) => !c.downloaded)
                 ? html`<button class="btn sm" @click=${() => this.pickBook(g.id)}>選這一${bookWord(s)}</button>`
-                : ""}
-              ${i === 0
-                ? html`<button class="btn sm" @click=${() => {
-                      this.newestFirst = !this.newestFirst;
-                      localStorage.setItem("lorek.remote.newest", this.newestFirst ? "1" : "0");
-                    }}>${this.newestFirst ? "新→舊" : "舊→新"}</button>
-                    ${this.picking || !s.chapters.length || !canDownload
-                      ? ""
-                      : s.local
-                        ? html`<button class="btn sm primary" @click=${() => (this.picking = true)}>⬇ 下載章節</button>`
-                        : html`<button class="btn sm primary" @click=${this.addToShelf}>＋ 加入書架</button>`}`
                 : ""}
             </div>
             ${g.chapters.length

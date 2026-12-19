@@ -69,10 +69,6 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 		remoteFail(w, err)
 		return
 	}
-	if !volumed(d) {
-		writeError(w, http.StatusBadRequest, "只有一本的線上漫畫沒有新卷可追；請在「新增本」貼上那一本的連結")
-		return
-	}
 	if ls.FollowOf(rm.cfg.ID, d.ID) != nil {
 		writeError(w, http.StatusConflict, "這個系列已經追蹤這部作品")
 		return
@@ -123,10 +119,6 @@ func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title 
 		return
 	}
 	rb := d.Books[i]
-	rbook := rb.ID
-	if rbook == source.OnlineBook {
-		rbook = ""
-	}
 	if lb := ls.OriginBook(rm.cfg.ID, d.ID, rb.ID); lb != nil {
 		writeError(w, http.StatusConflict, "這一本已經連結到「"+lb.Title+"」")
 		return
@@ -141,7 +133,7 @@ func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title 
 	if d.Kind == source.KindNovel {
 		kind = library.KindNovel
 	}
-	ls, bid, err := s.addVolume(ls, kind, rm.cfg.ID, d.ID, rbook, title)
+	ls, bid, err := s.addVolume(ls, kind, rm.cfg.ID, d.ID, rb.ID, title)
 	if err == nil && !autoUpdate(rm, nil) {
 		ls, err = s.lib.SetAutoUpdate(ls.ID, bid, false)
 	}

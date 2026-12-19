@@ -153,3 +153,31 @@ func TestRemoteComicBooks(t *testing.T) {
 		t.Fatalf("linked book %+v", after.Books)
 	}
 }
+
+// Put on the bookshelf with all its books, each book gets a book there
+// right away, its chapters online.
+func TestRemoteComicAllBooks(t *testing.T) {
+	e := newEnv(t)
+	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站"}}, nil); resp.StatusCode != 200 {
+		t.Fatalf("sources: %d", resp.StatusCode)
+	}
+	base := "/api/remote/cm/series/c1"
+	var ls *library.Series
+	if resp := e.json("POST", base+"/add", addRequest{Folder: "線上漫畫", Books: true}, &ls); resp.StatusCode != 201 {
+		t.Fatalf("add: %d", resp.StatusCode)
+	}
+	if len(ls.Books) != 2 || ls.FollowOf("cm", "c1") == nil {
+		t.Fatalf("books %+v", ls.Books)
+	}
+	for _, want := range []struct{ rbook, title string }{{"b1", "第一本"}, {"b2", "第二本"}} {
+		b := ls.OriginBook("cm", "c1", want.rbook)
+		if b == nil || b.ID != want.title || b.Type != library.KindComic || fileUnits(b) != 0 || len(b.Units) == 0 {
+			t.Fatalf("book %s: %+v", want.rbook, b)
+		}
+	}
+	var ser remoteSeriesResponse
+	e.json("GET", base, nil, &ser)
+	if ser.Local != ls.ID || len(ser.Books) != 2 || ser.Books[0].Local != "第一本" || ser.Books[1].Local != "第二本" {
+		t.Fatalf("remote %+v", ser.Books)
+	}
+}

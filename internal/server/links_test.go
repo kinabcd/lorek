@@ -18,9 +18,6 @@ func TestPastedLinks(t *testing.T) {
 	base := "/api/series/" + seg("範例小說")
 
 	// The novel series follows an online novel too.
-	if resp := e.json("POST", base+"/follows", remoteRef{Source: "home", ID: "7"}, nil); resp.StatusCode != 400 {
-		t.Fatalf("follow a comic: %d", resp.StatusCode)
-	}
 	if resp := e.json("POST", base+"/follows", remoteRef{Source: "gone", ID: "n1"}, nil); resp.StatusCode != 400 {
 		t.Fatalf("follow from an unknown source: %d", resp.StatusCode)
 	}
