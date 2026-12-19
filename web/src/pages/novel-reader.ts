@@ -486,7 +486,8 @@ export class LorekNovelReader extends LitElement {
     const book = ser.books.find((b) => b.id === this.book);
     const bookTitle = book && book.id !== "-" ? book.title : "";
     const startsWithHeading = /^\s*#{1,3}\s/.test(a.markdown);
-    const base = this.remote ? api.remoteAssetBase(this.remote, this.sid, this.book, this.uid) : api.assetBase(this.sid, this.bid);
+    // An online unit of the bookshelf has its images at its source.
+    const base = this.remote ? api.remoteAssetBase(this.remote, this.sid, this.book, this.uid) : a.base || api.assetBase(this.sid, this.bid);
     const body = renderMarkdown(a.markdown, base);
     return html`<div>
       <div class="reader-top ${this.barHidden && !this.panel ? "hide" : ""}">
@@ -496,7 +497,9 @@ export class LorekNovelReader extends LitElement {
         ></lorek-nav>
         <div class="t m-only">${bookTitle ? html`<span class="muted">${bookTitle} ／</span>` : ""} ${a.title}</div>
         <div class="grow d-only"></div>
-        ${this.remote ? "" : html`<a class="btn ghost sm" href=${href("edit", "novel", this.sid, this.bid, this.uid)}>✎<span class="d-only">&nbsp;編輯</span></a>`}
+        ${this.remote || a.base
+          ? ""
+          : html`<a class="btn ghost sm" href=${href("edit", "novel", this.sid, this.bid, this.uid)}>✎<span class="d-only">&nbsp;編輯</span></a>`}
         <button class="btn ghost sm" @click=${() => (this.panel = !this.panel)}>Aa</button>
       </div>
       <div class="spacer m-only"></div>

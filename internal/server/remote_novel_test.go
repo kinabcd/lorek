@@ -144,9 +144,9 @@ func TestRemoteNovel(t *testing.T) {
 	if !ser.Chapters[0].Finished || ser.Chapters[1].Finished || !ser.Chapters[2].Finished {
 		t.Fatalf("finished %+v", ser.Chapters)
 	}
-	var recent []recentItem
-	e.json("GET", "/api/remote/nv/recent", nil, &recent)
-	if len(recent) != 1 || recent[0].Type != source.KindNovel || recent[0].Book != "v2" || recent[0].Name != "小說" {
+	var recent []historyItem
+	e.json("GET", "/api/history", nil, &recent)
+	if len(recent) != 1 || recent[0].Type != source.KindNovel || recent[0].Book != "v2" || recent[0].Name != "小說" || recent[0].Source != "nv" {
 		t.Fatalf("recent %+v", recent)
 	}
 
@@ -261,7 +261,7 @@ func TestRemoteNovelDownload(t *testing.T) {
 		// By name 後記 would come first: the units follow the source.
 		t.Errorf("third volume not in the order of the source: %s, %s", b.Units[0].ID, b.Units[1].ID)
 	}
-	if b := ls.OriginBook("nv", "n1", "v1"); len(b.Units) != 2 {
+	if b := ls.OriginBook("nv", "n1", "v1"); fileUnits(b) != 2 {
 		t.Fatalf("first volume %+v", b.Units)
 	}
 

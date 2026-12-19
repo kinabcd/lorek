@@ -36,7 +36,8 @@ export interface Summary {
 export interface Unit {
   id: string;
   title: string;
-  mode: "md" | "cbz" | "dir";
+  // online: a chapter of the linked source not downloaded, read from there
+  mode: "md" | "cbz" | "dir" | "online";
   finished: boolean;
 }
 
@@ -57,6 +58,8 @@ export interface BookOrigin {
   noAutoUpdate?: boolean;
   // remote chapters hidden from the book
   hidden?: string[];
+  // the chapters of the remote book, in the order of the source
+  chapters?: { id: string; title: string; uploaded?: string }[];
 }
 
 export interface Progress {
@@ -117,6 +120,8 @@ export interface Article {
   prev: UnitRef | null;
   next: UnitRef | null;
   etag: string;
+  // where the relative image paths of an online unit resolve
+  base?: string;
 }
 
 export interface Page {
@@ -127,7 +132,7 @@ export interface Page {
 
 export interface Chapter {
   title: string;
-  mode: "cbz" | "dir" | "remote";
+  mode: "cbz" | "dir" | "remote" | "online";
   pages: Page[];
   prev: UnitRef | null;
   next: UnitRef | null;
@@ -459,9 +464,6 @@ export interface RemoteChapter {
   uploaded?: string;
   finished: boolean;
   downloaded: string;
-  // the bookshelf book the chapter goes into, and whether it is hidden there
-  localBook?: string;
-  hidden?: boolean;
 }
 
 export interface RemoteSeries {
@@ -484,16 +486,24 @@ export interface RemoteSeries {
   localBook: string;
 }
 
-export interface RecentItem {
-  id: string;
+// An entry of the reading history: a bookshelf series (series), or an
+// online one (source and remote).
+export interface HistoryItem {
+  series?: string;
+  source?: string;
+  remote?: string;
+  sourceName?: string;
   type: Kind;
   name: string;
   book: string;
+  bookTitle?: string;
   unit: string;
   unitTitle: string;
   page: number;
+  position: number;
   updatedAt: string;
-  local: string;
+  hasCover?: boolean;
+  coverVersion?: string;
 }
 
 export interface DownloadJob {
@@ -535,7 +545,6 @@ const rbase = (rid: string, sid: string) => `/api/remote/${path(rid)}/series/${p
 
 export const listRemotes = () => json<RemoteInfo[]>("GET", "/api/remotes");
 export const remoteCatalogs = (rid: string) => json<{ catalogs: Catalog[]; categories: Category[] }>("GET", `/api/remote/${path(rid)}/catalogs`);
-export const remoteRecent = (rid: string) => json<RecentItem[]>("GET", `/api/remote/${path(rid)}/recent`);
 // remoteLinks maps the series of a source that are on the bookshelf to
 // their bookshelf series.
 export const remoteLinks = (rid: string) => json<Record<string, string>>("GET", `/api/remote/${path(rid)}/links`);
@@ -630,29 +639,6 @@ export const unlinkBook = (sid: string, bid: string) => json<Series>("DELETE", `
 export const setHidden = (sid: string, bid: string, chapters: string[], hidden: boolean) =>
   json<Series>("PUT", `${bpath(sid, bid)}/hidden`, { chapters, hidden });
 
-// A remote chapter of a linked book (see getOnline).
-export interface OnlineChapter {
-  id: string;
-  title: string;
-  number?: number;
-  group?: string;
-  uploaded?: string;
-  // read online
-  finished: boolean;
-  // the unit of the book downloaded from it
-  local?: string;
-  hidden?: boolean;
-}
-
-export interface OnlineBook {
-  book: string;
-  chapters: OnlineChapter[];
-  error?: string;
-}
-
-// getOnline lists the remote chapters of the linked books of a series, in
-// the order of the source, from the list kept at the last fetch.
-export const getOnline = (sid: string) => json<OnlineBook[]>("GET", `/api/series/${path(sid)}/online`);
 export const checkAllUpdates = () => json<void>("POST", "/api/updates");
 
 // The series-wide link: new volumes of the online series become books.
@@ -679,3 +665,7 @@ export const relinkBook = (sid: string, bid: string, source: string, id: string,
 export const listDownloads = () => json<DownloadJob[]>("GET", "/api/downloads");
 export const retryDownload = (id: string) => json<void>("POST", `/api/downloads/${path(id)}/retry`);
 export const cancelDownload = (id: string) => json<void>("DELETE", `/api/downloads/${path(id)}`);
+
+// The reading history, newest first; clearing it changes no progress.
+export const getHistory = () => json<HistoryItem[]>("GET", "/api/history");
+export const clearHistory = () => json<void>("DELETE", "/api/history");

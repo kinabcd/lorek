@@ -16,6 +16,12 @@ declare module "sortablejs" {
     newIndex?: number;
     items: HTMLElement[];
   }
+  // MoveEvent is what onMove gets while an item is dragged.
+  export interface MoveEvent extends Event {
+    dragged: HTMLElement;
+    from: HTMLElement;
+    to: HTMLElement;
+  }
   export interface Options {
     group?: string | { name: string; pull?: boolean | "clone"; put?: boolean };
     handle?: string;
@@ -30,6 +36,8 @@ declare module "sortablejs" {
     dragClass?: string;
     avoidImplicitDeselect?: boolean;
     onEnd?: (event: SortableEvent) => void;
+    // returning false cancels the move
+    onMove?: (event: MoveEvent) => boolean | -1 | 1 | void;
     onSelect?: (event: SortableEvent) => void;
     onDeselect?: (event: SortableEvent) => void;
   }

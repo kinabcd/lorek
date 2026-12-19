@@ -156,7 +156,9 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	}
 	var local []localUnit
 	for _, u := range book.Units {
-		local = append(local, localUnit{u.ID, u.Title})
+		if u.Mode != library.ModeOnline {
+			local = append(local, localUnit{u.ID, u.Title})
+		}
 	}
 	var remote []source.Unit
 	for _, b := range d.Books {
@@ -178,7 +180,21 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	if res.Series, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, "", units); err != nil {
+	// The progress of the source linked before goes back there.
+	if o := book.Origin; o != nil && (o.Source != req.Source || o.ID != d.ID) {
+		s.moveOut(ls, book.ID)
+		if _, err := s.lib.Unlink(ls.ID, book.ID); err != nil {
+			fail(w, err)
+			return
+		}
+	}
+	if _, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, "", units); err != nil {
+		fail(w, err)
+		return
+	}
+	s.saveCatalog(req.Source, d.ID, d)
+	s.moveIn(ls.ID, book.ID)
+	if res.Series, err = s.lib.Series(ls.ID); err != nil {
 		fail(w, err)
 		return
 	}
@@ -191,6 +207,9 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 
 // unlink removes the online source of a book; its chapters stay.
 func (s *Server) unlink(w http.ResponseWriter, r *http.Request) {
+	if ls, err := s.lib.Series(r.PathValue("sid")); err == nil {
+		s.moveOut(ls, r.PathValue("bid"))
+	}
 	ls, err := s.lib.Unlink(r.PathValue("sid"), r.PathValue("bid"))
 	if err != nil {
 		fail(w, err)

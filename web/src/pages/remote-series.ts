@@ -166,13 +166,7 @@ export class LorekRemoteSeries extends LitElement {
         cursor: default;
         opacity: 0.6;
       }
-      .unit.hid .t {
-        text-decoration: line-through;
-        color: var(--c-faint);
-      }
-      .unit small.hid {
-        color: var(--c-faint);
-      }
+
       .pickbar {
         display: flex;
         flex-wrap: wrap;
@@ -325,16 +319,14 @@ export class LorekRemoteSeries extends LitElement {
     this.picked = p;
   }
 
-  // pickWhere picks the chapters not downloaded that pass test; hidden ones
-  // only when they are asked for.
-  private pickWhere(test: (c: RemoteChapter) => boolean, hidden = false) {
-    this.picked = new Set(this.series!.chapters.filter((c) => !c.downloaded && !!c.hidden === hidden && test(c)).map((c) => c.id));
+  private pickWhere(test: (c: RemoteChapter) => boolean) {
+    this.picked = new Set(this.series!.chapters.filter((c) => !c.downloaded && test(c)).map((c) => c.id));
   }
 
   // pickBook adds the chapters of one volume to the picked ones, or takes
   // them out when they are all picked.
   private pickBook(book: string) {
-    const ids = this.series!.chapters.filter((c) => c.book === book && !c.downloaded && !c.hidden).map((c) => c.id);
+    const ids = this.series!.chapters.filter((c) => c.book === book && !c.downloaded).map((c) => c.id);
     const p = new Set(this.picked);
     const all = ids.every((id) => p.has(id));
     for (const id of ids) {
@@ -357,37 +349,6 @@ export class LorekRemoteSeries extends LitElement {
       this.picked = new Set();
       toast(`已加入下載佇列：${res.jobs.reduce((n, j) => n + j.total, 0)} 章`);
       this.load(false);
-    } catch (e) {
-      showError(e);
-    }
-  }
-
-  // hidePicked hides the picked chapters from their bookshelf books, or
-  // shows them again. Chapters of a volume with no book cannot be hidden.
-  private async hidePicked(hidden: boolean) {
-    const s = this.series!;
-    if (!s.local) return;
-    const byBook = new Map<string, string[]>();
-    let skipped = 0;
-    for (const c of s.chapters) {
-      if (!this.picked.has(c.id) || !!c.hidden === hidden) continue;
-      if (!c.localBook) {
-        skipped++;
-        continue;
-      }
-      byBook.set(c.localBook, [...(byBook.get(c.localBook) ?? []), c.id]);
-    }
-    try {
-      let n = 0;
-      for (const [book, ids] of byBook) {
-        await api.setHidden(s.local, book, ids, hidden);
-        n += ids.length;
-      }
-      if (n) toast(`${hidden ? "已隱藏" : "已取消隱藏"} ${n} 章`);
-      if (skipped) toast(`${skipped} 章所在的卷還沒有加入書架，無法隱藏`);
-      this.picking = false;
-      this.picked = new Set();
-      await this.load(false);
     } catch (e) {
       showError(e);
     }
@@ -488,19 +449,14 @@ export class LorekRemoteSeries extends LitElement {
     const comic = s.type !== "novel";
     const up = uploaded(c);
     const tip = up ? `${c.title}\n上傳：${up.full}` : c.title;
-    const extra = html`${up ? html`<span class="d">${up.date}</span>` : ""}${c.downloaded
-      ? html`<small title="已下載到書架">⬇</small>`
-      : c.hidden
-        ? html`<small class="hid" title="已在書架隱藏：不會自動下載">隱藏</small>`
-        : ""}`;
-    const hid = c.hidden && !c.downloaded ? "hid" : "";
+    const extra = html`${up ? html`<span class="d">${up.date}</span>` : ""}${c.downloaded ? html`<small title="已下載到書架">⬇</small>` : ""}`;
     if (this.picking) {
-      return html`<label class="unit ${c.downloaded ? "done" : ""} ${hid}">
+      return html`<label class="unit ${c.downloaded ? "done" : ""}">
         <input type="checkbox" ?disabled=${!!c.downloaded} .checked=${!!c.downloaded || this.picked.has(c.id)} @change=${() => this.toggle(c)} />
         <span class="t" title=${tip}>${c.title}</span>${extra}
       </label>`;
     }
-    const cls = `unit ${cur ? "cur" : c.finished ? "read" : ""} ${hid}`;
+    const cls = `unit ${cur ? "cur" : c.finished ? "read" : ""}`;
     return html`<a class=${cls} href=${this.readHref(s, c.id, cur ? p!.page : 0)} title=${tip}
       @contextmenu=${(e: Event) => {
         e.preventDefault();
@@ -544,10 +500,7 @@ export class LorekRemoteSeries extends LitElement {
     }
     const canDownload = downloadable(s);
     const downloaded = s.chapters.filter((c) => c.downloaded).length;
-    const hiddenCount = s.chapters.filter((c) => c.hidden && !c.downloaded).length;
     const finished = s.chapters.filter((c) => c.finished).length;
-    const pickedHidden = s.chapters.some((c) => c.hidden && this.picked.has(c.id));
-    const pickedShown = s.chapters.some((c) => !c.hidden && this.picked.has(c.id));
     return html`<div class="topbar">
         <lorek-nav .crumbs=${[...crumbs, { label: s.name }]} .fallback=${back}></lorek-nav>
         <div class="grow"></div>
@@ -574,9 +527,7 @@ export class LorekRemoteSeries extends LitElement {
                 ? html`<dt>書架</dt>
                     <dd>
                       ${s.local
-                        ? html`<a href=${href("series", s.local)}>已下載 ${downloaded} 章，在書架開啟 →</a>${hiddenCount
-                              ? html` <span class="muted">・已隱藏 ${hiddenCount} 章</span>`
-                              : ""}`
+                        ? html`<a href=${href("series", s.local)}>已下載 ${downloaded} 章，在書架開啟 →</a>`
                         : html`<span class="muted">尚未加入</span> <button class="btn sm primary" @click=${this.addToShelf}>＋ 加入書架</button>`}
                     </dd>`
                 : ""}
@@ -591,15 +542,12 @@ export class LorekRemoteSeries extends LitElement {
         ${this.renderJobs()}
         ${this.picking
           ? html`<div class="pickbar">
-              <b>選擇章節</b>
+              <b>選擇要下載的章節</b>
               <button class="btn sm" @click=${() => this.pickWhere(() => true)}>全選</button>
               <button class="btn sm" @click=${() => this.pickWhere((c) => !c.finished)}>未讀的</button>
-              ${hiddenCount ? html`<button class="btn sm" @click=${() => this.pickWhere(() => true, true)}>已隱藏的</button>` : ""}
               <button class="btn sm" @click=${() => (this.picked = new Set())}>清除</button>
               <div class="grow"></div>
               <button class="btn sm" @click=${() => (this.picking = false)}>取消</button>
-              ${pickedShown ? html`<button class="btn sm" @click=${() => this.hidePicked(true)}>隱藏</button>` : ""}
-              ${pickedHidden ? html`<button class="btn sm" @click=${() => this.hidePicked(false)}>取消隱藏</button>` : ""}
               <button class="btn sm primary" ?disabled=${!this.picked.size} @click=${this.download}>
                 下載 ${this.picked.size} 章
               </button>
@@ -620,7 +568,7 @@ export class LorekRemoteSeries extends LitElement {
                     ${this.picking || !s.chapters.length || !canDownload
                       ? ""
                       : s.local
-                        ? html`<button class="btn sm primary" @click=${() => (this.picking = true)}>⬇ 下載・隱藏</button>`
+                        ? html`<button class="btn sm primary" @click=${() => (this.picking = true)}>⬇ 下載章節</button>`
                         : html`<button class="btn sm primary" @click=${this.addToShelf}>＋ 加入書架</button>`}`
                 : ""}
             </div>

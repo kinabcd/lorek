@@ -29,6 +29,9 @@ type Origin struct {
 	// does not offer them, and automatic updates and "download all" skip
 	// them. Downloading one anyway takes it off the list.
 	Hidden []string `json:"hidden,omitempty"`
+	// Chapters is the chapter list of the remote book, in the order of the
+	// source, as last fetched: those not downloaded are online units.
+	Chapters []OriginChapter `json:"chapters,omitempty"`
 }
 
 // IsHidden reports whether remote chapter id is hidden from the book.
@@ -243,16 +246,27 @@ func (l *Library) Link(sid, bid, source, id, rbook string, units map[string]stri
 		n := &Origin{Source: source, ID: id, Book: rbook, Units: maps.Clone(units)}
 		if o != nil {
 			n.NoAutoUpdate = o.NoAutoUpdate
-			if o.Source == source && o.ID == id {
-				n.Hidden = o.Hidden
+			if o.Source == source && o.ID == id && o.Book == rbook {
+				n.Hidden, n.Chapters = o.Hidden, o.Chapters
 			}
 		}
 		return n, nil
 	})
 }
 
-// SetHidden hides remote chapters from book bid, or shows them again.
+// SetHidden hides remote chapters from book bid, or shows them again. A
+// hidden chapter leaves the manual order: shown again, it goes back after
+// the chapter before it.
 func (l *Library) SetHidden(sid, bid string, chapters []string, hidden bool) (*Series, error) {
+	if hidden {
+		ids := make([]string, len(chapters))
+		for i, ch := range chapters {
+			ids[i] = OnlineUnit(ch)
+		}
+		if err := l.changeMeta(sid, func(m *Meta) { dropFromOrder(m, bid, ids) }); err != nil {
+			return nil, err
+		}
+	}
 	return l.changeOrigin(sid, bid, func(o *Origin) (*Origin, error) {
 		if o == nil {
 			return nil, invalid("book has no origin")
@@ -306,9 +320,33 @@ func downloaded(o *Origin, chapter, uid string) *Origin {
 	return &n
 }
 
-// Unlink removes the online source of book bid.
+// Unlink removes the online source of book bid. Its online units go, with
+// their place in the manual order and their progress.
 func (l *Library) Unlink(sid, bid string) (*Series, error) {
-	return l.changeOrigin(sid, bid, func(*Origin) (*Origin, error) { return nil, nil })
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.bookOf(sid, bid, "")
+	if err != nil {
+		return nil, err
+	}
+	m := metaForWrite(s)
+	if m.Origins[bid] == nil {
+		return s, nil
+	}
+	m.Origins = maps.Clone(m.Origins)
+	delete(m.Origins, bid)
+	if m.Order != nil {
+		dropFromOrder(&m, bid, slices.DeleteFunc(slices.Clone(m.Order.Units[bid]), func(x string) bool { return !isOnline(x) }))
+	}
+	if err := l.writeMeta(sid, m); err != nil {
+		return nil, err
+	}
+	if p := dropOnlineProgress(s.Progress, bid); p != nil {
+		if err := l.writeProgress(sid, *p); err != nil {
+			return nil, err
+		}
+	}
+	return l.done(sid)
 }
 
 // SetAutoUpdate turns the automatic check for new chapters of book bid on
@@ -371,12 +409,38 @@ func (l *Library) ImportChapter(sid, bid, title, chapter string, r io.Reader) (*
 	if o := m.Origins[bid]; o != nil {
 		m.Origins = maps.Clone(m.Origins)
 		m.Origins[bid] = downloaded(o, chapter, uid)
+		if err := l.adopt(sid, &m, s.Progress, bid, chapter, uid); err != nil {
+			return nil, "", err
+		}
 		if err := l.writeMeta(sid, m); err != nil {
 			return nil, "", err
 		}
 	}
 	s, err = l.done(sid)
 	return s, uid, err
+}
+
+// adopt makes unit uid, just downloaded from remote chapter ch, take the
+// place of the chapter's online unit: in the manual order of meta m, and in
+// the reading progress p, which is written.
+func (l *Library) adopt(sid string, m *Meta, p *Progress, bid, ch, uid string) error {
+	if n := renameUnit(m, p, bid, OnlineUnit(ch), uid); n != nil {
+		return l.writeProgress(sid, *n)
+	}
+	return nil
+}
+
+// changeMeta changes series.json under the series lock.
+func (l *Library) changeMeta(sid string, change func(m *Meta)) error {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.readSeries(sid)
+	if err != nil {
+		return err
+	}
+	m := metaForWrite(s)
+	change(&m)
+	return l.writeMeta(sid, m)
 }
 
 // ArticleImage is an image of a downloaded article: Ref is how the markdown
@@ -457,6 +521,9 @@ func (l *Library) ImportArticle(sid, bid, title, chapter, markdown string, image
 		n := downloaded(o, chapter, uid)
 		m.Origins = maps.Clone(m.Origins)
 		m.Origins[bid] = n
+		if err := l.adopt(sid, &m, s.Progress, bid, chapter, uid); err != nil {
+			return nil, "", err
+		}
 		if len(catalog) > 0 {
 			m.Order = catalogOrder(m.Order, bid, n.Units, catalog, chapter)
 		}

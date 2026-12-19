@@ -433,6 +433,12 @@ export class LorekComicReader extends LitElement {
     return this.remote ? href("remote", this.remote, "series", this.sid) : href("series", this.sid);
   }
 
+  // online tells a bookshelf unit not downloaded, read from its source: it
+  // cannot be edited.
+  private get online(): boolean {
+    return !this.remote && this.uid.startsWith("~");
+  }
+
   private editHref(): string {
     return href("edit", "comic", this.sid, this.bid, this.uid);
   }
@@ -729,7 +735,7 @@ export class LorekComicReader extends LitElement {
     menuDialog("閱讀設定", [
       { label: this.mode === "single" ? "切換為條漫" : "切換為單頁", run: () => this.setMode(this.mode === "single" ? "webtoon" : "single") },
       { label: this.readDir === "ltr" ? "翻頁方向：改為右→左" : "翻頁方向：改為左→右", run: () => this.setDir(this.readDir === "ltr" ? "rtl" : "ltr") },
-      ...(this.remote ? [] : [{ label: "編輯頁面", run: () => (location.hash = this.editHref()) }]),
+      ...(this.remote || this.online ? [] : [{ label: "編輯頁面", run: () => (location.hash = this.editHref()) }]),
     ]);
   }
 
@@ -746,7 +752,7 @@ export class LorekComicReader extends LitElement {
       <div class="grow d-only"></div>
       ${this.seg<ViewMode>(this.mode, [["single", "單頁"], ["webtoon", "條漫"]], (v) => this.setMode(v))}
       ${this.mode === "single" ? this.seg<Direction>(this.readDir, [["ltr", "左→右"], ["rtl", "右→左"]], (v) => this.setDir(v)) : ""}
-      ${this.remote ? "" : html`<a class="btn sm d-only" href=${this.editHref()}>編輯頁面</a>`}
+      ${this.remote || this.online ? "" : html`<a class="btn sm d-only" href=${this.editHref()}>編輯頁面</a>`}
       <button class="btn sm m-only" @click=${this.openMenu}>⋯</button>
     </div>`;
   }

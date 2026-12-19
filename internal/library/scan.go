@@ -114,7 +114,7 @@ func (s *Series) summary() Summary {
 			Book:      p.Book,
 			Unit:      p.Unit,
 			BookTitle: DecodeName(p.Book),
-			UnitTitle: UnitTitle(p.Unit),
+			UnitTitle: s.unitTitle(p.Book, p.Unit),
 			Page:      p.Page,
 			Finished:  finished,
 			UpdatedAt: p.UpdatedAt,
@@ -122,6 +122,14 @@ func (s *Series) summary() Summary {
 		sum.Progress = ps
 	}
 	return sum
+}
+
+// unitTitle is the title of a unit, also of one no longer there.
+func (s *Series) unitTitle(bid, uid string) string {
+	if _, u := s.FindUnit(bid, uid); u != nil {
+		return u.Title
+	}
+	return UnitTitle(uid)
 }
 
 // FindUnit returns the book and unit, or nil.
@@ -315,6 +323,7 @@ func (l *Library) readSeries(id string) (*Series, error) {
 		s.meta.migrateOrigin(ids)
 	}
 	s.applyMeta(l)
+	s.addOnlineUnits(order)
 	switch {
 	case s.cover != "":
 		s.HasCover = true
@@ -398,10 +407,13 @@ func applyOrder(names, order []string) []string {
 	return out
 }
 
+// firstUnit returns the first unit that is a file, or nil.
 func (s *Series) firstUnit() (*Book, *Unit) {
 	for i := range s.Books {
-		if len(s.Books[i].Units) > 0 {
-			return &s.Books[i], &s.Books[i].Units[0]
+		for j := range s.Books[i].Units {
+			if s.Books[i].Units[j].Mode != ModeOnline {
+				return &s.Books[i], &s.Books[i].Units[j]
+			}
 		}
 	}
 	return nil, nil

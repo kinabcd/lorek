@@ -131,23 +131,6 @@ func (s *Server) detail(r *http.Request, rm *remote, sid string, fresh bool) (*s
 	return d, nil
 }
 
-// saveCatalog keeps the chapter list of d when the series is on the
-// bookshelf.
-func (s *Server) saveCatalog(rid, sid string, d *source.SeriesDetail) {
-	if lid, _ := s.lib.FindOrigin(rid, sid); lid == "" {
-		return
-	}
-	if _, err := s.updateState(rid, sid, func(st *remoteState) {
-		if st.Name == "" {
-			st.Name = d.Name
-		}
-		st.Catalog = d.Books
-		st.CatalogAt = time.Now().UTC().Truncate(time.Second)
-	}); err != nil {
-		slog.Warn("online state", "series", d.Name, "err", err)
-	}
-}
-
 // remoteFail maps errors of online sources: failures on the other server
 // are 502.
 func remoteFail(w http.ResponseWriter, err error) {
@@ -177,7 +160,6 @@ func (s *Server) remoteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/remotes", s.listRemotes)
 	mux.HandleFunc("GET /api/remote/{rid}/catalogs", s.withRemote(s.remoteCatalogs))
 	mux.HandleFunc("GET /api/remote/{rid}/browse", s.withRemote(s.remoteBrowse))
-	mux.HandleFunc("GET /api/remote/{rid}/recent", s.withRemote(s.remoteRecent))
 	mux.HandleFunc("GET /api/remote/{rid}/links", s.remoteLinks)
 	mux.HandleFunc("GET /api/remote/{rid}/series/{sid}", s.withRemote(s.remoteSeries))
 	mux.HandleFunc("GET /api/remote/{rid}/series/{sid}/cover", s.withRemote(s.remoteCover))
@@ -294,11 +276,6 @@ type remoteState struct {
 	Checked    time.Time `json:"checked,omitzero"` // last successful check
 	Tried      time.Time `json:"tried,omitzero"`   // last check, failed or not
 	CheckError string    `json:"checkError,omitempty"`
-	// Catalog is the chapter list last fetched for a series on the
-	// bookshelf, so its page can list the chapters not downloaded without
-	// asking the source.
-	Catalog   []source.Book `json:"catalog,omitempty"`
-	CatalogAt time.Time     `json:"catalogAt,omitzero"`
 }
 
 var stateName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -385,10 +362,6 @@ type remoteChapterInfo struct {
 	Finished bool   `json:"finished"`
 	// Downloaded is the bookshelf unit of this chapter, as "book/unit".
 	Downloaded string `json:"downloaded"`
-	// LocalBook is the bookshelf book the chapter goes into, "" when its
-	// volume has none; Hidden tells that the chapter is hidden there.
-	LocalBook string `json:"localBook,omitempty"`
-	Hidden    bool   `json:"hidden,omitempty"`
 }
 
 type remoteBook struct {
@@ -434,7 +407,7 @@ func (s *Server) remoteSeries(w http.ResponseWriter, r *http.Request, rm *remote
 		Source: newRemoteInfo(rm.cfg),
 		ID:     d.ID, Type: d.Kind, Name: d.Name, Authors: d.Authors, Tags: d.Tags, Status: d.Status,
 		Summary: d.Summary, URL: d.URL, Books: []remoteBook{}, Chapters: []remoteChapterInfo{},
-		Progress: st.progress(), ViewMode: st.ViewMode, Direction: st.Direction,
+		Progress: s.progressOf(rm.cfg.ID, d, st), ViewMode: st.ViewMode, Direction: st.Direction,
 	}
 	var local *library.Series
 	if lid, bid := s.lib.FindOrigin(rm.cfg.ID, sid); lid != "" {
@@ -446,11 +419,12 @@ func (s *Server) remoteSeries(w http.ResponseWriter, r *http.Request, rm *remote
 	for _, b := range d.Books {
 		resp.Books = append(resp.Books, remoteBook{b.ID, b.Title})
 		for _, u := range b.Units {
-			c := remoteChapterInfo{Unit: u, Book: b.ID, Finished: slices.Contains(st.Finished[b.ID], u.ID)}
+			c := remoteChapterInfo{Unit: u, Book: b.ID}
+			if resp.Progress != nil {
+				c.Finished = slices.Contains(resp.Progress.Finished[b.ID], u.ID)
+			}
 			if local != nil {
 				if lb := local.OriginBook(rm.cfg.ID, sid, b.ID); lb != nil {
-					c.LocalBook = lb.ID
-					c.Hidden = lb.Origin.IsHidden(u.ID)
 					if lu, ok := local.OriginUnit(lb.ID, u.ID); ok {
 						c.Downloaded = lb.ID + "/" + lu
 					}
@@ -567,7 +541,7 @@ func (s *Server) remoteArticle(w http.ResponseWriter, r *http.Request, rm *remot
 		remoteFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, remoteArticleResponse{articleResponse{p.title, md, p.prev, p.next}, p.book})
+	writeJSON(w, http.StatusOK, remoteArticleResponse{articleResponse{p.title, md, p.prev, p.next, ""}, p.book})
 }
 
 // remoteAsset is a file referred to by the markdown of a unit, such as an
@@ -619,7 +593,12 @@ func (s *Server) remotePage(w http.ResponseWriter, r *http.Request, rm *remote) 
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
-	sid, uid := r.PathValue("sid"), r.PathValue("uid")
+	s.serveRemotePage(w, r, rm, r.PathValue("sid"), r.PathValue("uid"), index)
+}
+
+// serveRemotePage serves page index of chapter uid of remote series sid,
+// keeping it for a later download.
+func (s *Server) serveRemotePage(w http.ResponseWriter, r *http.Request, rm *remote, sid, uid string, index int) {
 	dir := s.readCacheDir(rm.cfg.ID, sid, uid)
 	if dir != "" {
 		if kept := s.cachedPage(dir, index); kept != "" && serveKept(w, r, kept) {
@@ -674,6 +653,15 @@ func (s *Server) remoteProgress(w http.ResponseWriter, r *http.Request, rm *remo
 	if book == "" {
 		book = source.OnlineBook
 	}
+	// A series on the bookshelf keeps its progress there.
+	if ls, bid, uid, ok := s.linkedUnit(rm.cfg.ID, sid, book, req.Unit); ok {
+		u := library.ProgressUpdate{Book: bid, Unit: uid, Page: req.Page, Position: req.Position, Finished: req.Finished}
+		if ls, err := s.lib.SaveProgress(ls.ID, u); err == nil {
+			s.hist.recordLocal(s, ls, u)
+			writeJSON(w, http.StatusOK, s.viewProgress(rm.cfg.ID, sid))
+			return
+		}
+	}
 	st, err := s.updateState(rm.cfg.ID, sid, func(st *remoteState) {
 		if name != "" {
 			st.Name = name
@@ -696,7 +684,19 @@ func (s *Server) remoteProgress(w http.ResponseWriter, r *http.Request, rm *remo
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, st.progress())
+	s.hist.record(s, historyEntry{Source: rm.cfg.ID, Remote: sid, Type: st.Kind, Name: st.Name, Book: st.Book, Unit: st.Unit,
+		UnitTitle: st.UnitTitle, Page: st.Page, Position: st.Position, UpdatedAt: st.UpdatedAt})
+	writeJSON(w, http.StatusOK, s.viewProgress(rm.cfg.ID, sid))
+}
+
+// viewProgress is the progress of remote series sid as the online reader
+// sees it (see progressOf).
+func (s *Server) viewProgress(rid, sid string) *progressView {
+	st := s.readState(rid, sid)
+	if d := s.keptDetail(rid, sid); d != nil {
+		return s.progressOf(rid, d, st)
+	}
+	return st.progress()
 }
 
 func (s *Server) remoteFinished(w http.ResponseWriter, r *http.Request, rm *remote) {
@@ -713,14 +713,19 @@ func (s *Server) remoteFinished(w http.ResponseWriter, r *http.Request, rm *remo
 		remoteFail(w, err)
 		return
 	}
-	st, err := s.updateState(rm.cfg.ID, sid, func(st *remoteState) {
+	if ls, bid, uid, ok := s.linkedUnit(rm.cfg.ID, sid, p.book, req.Unit); ok {
+		if _, err := s.lib.SetFinished(ls.ID, bid, uid, req.Finished); err == nil {
+			writeJSON(w, http.StatusOK, s.viewProgress(rm.cfg.ID, sid))
+			return
+		}
+	}
+	if _, err := s.updateState(rm.cfg.ID, sid, func(st *remoteState) {
 		setFinished(st, p.book, req.Unit, req.Finished)
-	})
-	if err != nil {
+	}); err != nil {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, st.progress())
+	writeJSON(w, http.StatusOK, s.viewProgress(rm.cfg.ID, sid))
 }
 
 func (s *Server) remoteView(w http.ResponseWriter, r *http.Request, rm *remote) {
@@ -743,45 +748,4 @@ func (s *Server) remoteView(w http.ResponseWriter, r *http.Request, rm *remote) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-type recentItem struct {
-	ID        string      `json:"id"`
-	Type      source.Kind `json:"type"`
-	Name      string      `json:"name"`
-	Book      string      `json:"book"`
-	Unit      string      `json:"unit"`
-	UnitTitle string      `json:"unitTitle"`
-	Page      int         `json:"page"`
-	UpdatedAt time.Time   `json:"updatedAt"`
-	Local     string      `json:"local"`
-}
-
-// remoteRecent lists the online series read from this source, newest first.
-func (s *Server) remoteRecent(w http.ResponseWriter, r *http.Request, rm *remote) {
-	dir := filepath.Join(s.dataDir, "online", rm.cfg.ID)
-	entries, _ := os.ReadDir(dir)
-	links := s.localLinks(rm.cfg.ID)
-	out := []recentItem{}
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || filepath.Ext(name) != ".json" {
-			continue
-		}
-		sid := name[:len(name)-len(".json")]
-		if !stateName.MatchString(sid) {
-			continue
-		}
-		st := s.readState(rm.cfg.ID, sid)
-		if st.Unit == "" {
-			continue
-		}
-		kind := st.Kind
-		if kind == "" {
-			kind = source.KindComic // states from before novels
-		}
-		out = append(out, recentItem{sid, kind, st.Name, st.Book, st.Unit, st.UnitTitle, st.Page, st.UpdatedAt, links[sid]})
-	}
-	slices.SortFunc(out, func(a, b recentItem) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
-	writeJSON(w, http.StatusOK, out)
 }

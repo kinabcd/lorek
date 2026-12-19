@@ -288,7 +288,7 @@ func (l *Library) SaveProgress(sid string, u ProgressUpdate) (*Series, error) {
 	if err != nil {
 		return nil, err
 	}
-	if b, unit := s.FindUnit(u.Book, u.Unit); b == nil || unit == nil {
+	if b, unit := s.FindUnit(u.Book, u.Unit); (b == nil || unit == nil) && !s.isOnlineChapter(u.Book, u.Unit) {
 		return nil, invalid("unknown unit")
 	}
 	p := Progress{}
@@ -315,7 +315,7 @@ func (l *Library) SetFinished(sid, bid, uid string, finished bool) (*Series, err
 	if err != nil {
 		return nil, err
 	}
-	if b, unit := s.FindUnit(bid, uid); b == nil || unit == nil {
+	if b, unit := s.FindUnit(bid, uid); (b == nil || unit == nil) && !s.isOnlineChapter(bid, uid) {
 		return nil, ErrNotFound
 	}
 	p := Progress{}
@@ -331,8 +331,7 @@ func (l *Library) SetFinished(sid, bid, uid string, finished bool) (*Series, err
 
 // ---- books ----
 
-// CreateBook adds a book. A series whose only book is a non-empty "-" must
-// name it first (spec §4.4).
+// CreateBook adds a book, also next to a "-" book.
 func (l *Library) CreateBook(sid, title string) (*Series, error) {
 	bid, err := encode(title)
 	if err != nil {
@@ -340,12 +339,8 @@ func (l *Library) CreateBook(sid, title string) (*Series, error) {
 	}
 	unlock := l.lock(sid)
 	defer unlock()
-	s, err := l.readSeries(sid)
-	if err != nil {
+	if _, err := l.readSeries(sid); err != nil {
 		return nil, err
-	}
-	if len(s.Books) == 1 && s.Books[0].ID == "-" && len(s.Books[0].Units) > 0 {
-		return nil, fmt.Errorf("%w: 請先替「-」取名", ErrExists)
 	}
 	if l.taken(sid, bid) {
 		return nil, exists(title)

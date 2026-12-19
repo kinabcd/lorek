@@ -4,6 +4,7 @@ import { loadConfig } from "./config.ts";
 import { currentRoute, savedScroll, saveScroll, trackHistory, type Route } from "./router.ts";
 import "./pages/comic-reader.ts";
 import "./pages/explore.ts";
+import "./pages/history.ts";
 import "./pages/remote-series.ts";
 import "./pages/novel-editor.ts";
 import "./pages/novel-reader.ts";
@@ -129,6 +130,8 @@ export class LorekApp extends LitElement {
         return html`<lorek-shelf></lorek-shelf>`;
       case "settings":
         return html`<lorek-settings></lorek-settings>`;
+      case "history":
+        return html`<lorek-history></lorek-history>`;
       case "series":
         if (p1) return html`<lorek-series-page .sid=${p1}></lorek-series-page>`;
         break;

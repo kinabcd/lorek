@@ -121,7 +121,7 @@ func TestBookSources(t *testing.T) {
 	if _, ok := ser.OriginUnit("外傳", "12"); !ok {
 		t.Fatal("chapter 2 not in 外傳")
 	}
-	if b := ser.FindBook("外傳"); len(b.Units) != 1 || b.Origin.Source != "nas" {
+	if b := ser.FindBook("外傳"); fileUnits(b) != 1 || b.Origin.Source != "nas" {
 		t.Fatalf("外傳 %+v", b)
 	}
 
@@ -133,7 +133,7 @@ func TestBookSources(t *testing.T) {
 	}
 	e.json("POST", "/api/remote/nas/series/7/download", downloadRequest{Chapters: []string{"11"}}, &job)
 	waitJob(t, e, job.ID)
-	if ser, _ := e.lib.Series(job.Local); len(ser.FindBook("外傳").Units) != 2 || len(ser.FindBook("本篇").Units) != 1 {
+	if ser, _ := e.lib.Series(job.Local); fileUnits(ser.FindBook("外傳")) != 2 || fileUnits(ser.FindBook("本篇")) != 1 {
 		t.Fatalf("books after more downloads %+v", ser.Books)
 	}
 
@@ -184,7 +184,7 @@ func TestAddRemote(t *testing.T) {
 	if resp := e.json("POST", "/api/remote/home/series/7/add", addRequest{Folder: "勇者"}, &ser); resp.StatusCode != 201 {
 		t.Fatalf("add: %d", resp.StatusCode)
 	}
-	if len(ser.Books) != 1 || len(ser.Books[0].Units) != 0 || ser.Books[0].Origin == nil || ser.Books[0].Origin.ID != "7" {
+	if len(ser.Books) != 1 || fileUnits(&ser.Books[0]) != 0 || len(ser.Books[0].Units) != 2 || ser.Books[0].Origin == nil || ser.Books[0].Origin.ID != "7" {
 		t.Fatalf("added %+v", ser.Books)
 	}
 	if resp := e.json("POST", "/api/remote/home/series/7/add", addRequest{Folder: "勇者2"}, nil); resp.StatusCode != 409 {

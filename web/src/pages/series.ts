@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import Sortable, { type SortableEvent } from "sortablejs";
 import * as api from "../api.ts";
-import type { Book, OnlineBook, OnlineChapter, Series, Unit, UpdateInfo } from "../api.ts";
+import type { Book, Series, Unit, UpdateInfo } from "../api.ts";
 import { chooseDialog, confirmCheckDialog, confirmDialog, menuDialog, promptDialog } from "../components/dialog.ts";
 import { openRelink } from "../components/relink-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
@@ -11,7 +11,6 @@ import { onSeriesEvent } from "../events.ts";
 import { href, navigate } from "../router.ts";
 import { theme } from "../styles.ts";
 import { showError, toast } from "../toast.ts";
-import { remoteNovelHref, remoteReadHref } from "./remote-series.ts";
 import "../components/cover.ts";
 import "../components/downloads.ts";
 import "../components/nav.ts";
@@ -38,9 +37,7 @@ export class LorekSeriesPage extends LitElement {
   @state() accessor checking = "";
   @state() accessor hasRemotes = false;
   @state() accessor busy = false;
-  // remote chapters of the linked books, by book ID
-  @state() accessor online: Record<string, OnlineBook> = {};
-  // books whose hidden chapters are shown
+  // books whose hidden chapters are listed (manage mode)
   @state() accessor showHidden = new Set<string>();
   // gen re-creates the book list after a drag, see onDrop.
   @state() accessor gen = 0;
@@ -179,29 +176,35 @@ export class LorekSeriesPage extends LitElement {
         font-size: 12px;
         color: var(--c-muted);
       }
-      /* a remote chapter not downloaded: read online from here */
-      .unit.ghost {
-        padding-top: 4px;
-        padding-bottom: 4px;
-        padding-right: 6px;
+      /* a chapter of the linked source not downloaded: read online */
+      .unit.online {
         color: var(--c-muted);
       }
-      .unit.ghost:hover {
-        background: var(--c-hover);
-      }
-      .unit.ghost a.t {
-        color: inherit;
-        padding: 6px 0;
-      }
-      .unit.ghost.read {
+      .unit.online.read {
         color: var(--c-faint);
       }
-      .unit.ghost.hid a.t {
-        text-decoration: line-through;
-        color: var(--c-faint);
+      .unit.online.cur {
+        color: var(--c-accent);
       }
-      .unit.ghost .more {
+      .unit .cloud {
         flex: none;
+        font-size: 12px;
+      }
+      .hrow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 14px;
+        border-bottom: 1px solid var(--c-divider);
+        color: var(--c-faint);
+      }
+      .hrow .t {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        text-decoration: line-through;
       }
       .hidden-row {
         padding: 6px 14px;
@@ -347,7 +350,6 @@ export class LorekSeriesPage extends LitElement {
     try {
       this.series = await api.getSeries(this.sid);
       this.loadUpdates();
-      this.loadOnline();
       if (this.series.type === "comic" && !this.hasRemotes) api.listRemotes().then((r) => (this.hasRemotes = r.length > 0), () => {});
       document.title = `${this.series.name} - Lorek`;
     } catch (e) {
@@ -367,46 +369,24 @@ export class LorekSeriesPage extends LitElement {
     );
   }
 
-  // loadOnline fetches the remote chapters of the linked books, to list
-  // those not downloaded. It does not hold up the page.
-  private loadOnline() {
-    const sid = this.sid;
-    if (!this.series?.books.some((b) => b.origin)) {
-      this.online = {};
-      return;
-    }
-    api.getOnline(sid).then(
-      (list) => sid === this.sid && (this.online = Object.fromEntries(list.filter((b) => !b.error).map((b) => [b.book, b]))),
-      () => {},
-    );
+  // chapterOf is the remote chapter of an online unit.
+  private chapterOf(u: Unit): string {
+    return u.id.slice(1);
   }
 
-  private ghostHref(b: Book, c: OnlineChapter): string {
-    const o = b.origin!;
-    return this.series!.type === "novel" ? remoteNovelHref(o.source, o.id, c.id) : remoteReadHref(o.source, o.id, c.id);
-  }
-
-  private ghostMenu(b: Book, c: OnlineChapter, hidden: boolean) {
-    menuDialog(c.title, [
-      { label: "線上閱讀", run: () => (location.hash = this.ghostHref(b, c)) },
-      { label: "下載", run: () => this.downloadGhost(b, c) },
-      hidden ? { label: "取消隱藏", run: () => this.setHidden(b, c, false) } : { label: "隱藏", run: () => this.setHidden(b, c, true) },
-    ]);
-  }
-
-  private async downloadGhost(b: Book, c: OnlineChapter) {
+  private async downloadOnline(b: Book, u: Unit) {
     const o = b.origin!;
     try {
-      await api.startDownload(o.source, o.id, [c.id]);
-      toast(`已加入下載佇列：${c.title}`);
+      await api.startDownload(o.source, o.id, [this.chapterOf(u)]);
+      toast(`已加入下載佇列：${u.title}`);
     } catch (e) {
       showError(e);
     }
   }
 
-  private async setHidden(b: Book, c: OnlineChapter, hidden: boolean) {
-    await this.run(() => api.setHidden(this.sid, b.id, [c.id], hidden));
-    if (hidden) toast(`已隱藏「${c.title}」`);
+  private async setHidden(b: Book, chapter: string, title: string, hidden: boolean) {
+    await this.run(() => api.setHidden(this.sid, b.id, [chapter], hidden));
+    toast(hidden ? `已隱藏「${title}」` : `已取消隱藏「${title}」`);
   }
 
   private toggleShowHidden(b: Book) {
@@ -606,7 +586,15 @@ export class LorekSeriesPage extends LitElement {
     }
     for (const el of root.querySelectorAll<HTMLElement>(".units")) {
       this.sortables.push(
-        Sortable.create(el, { ...common, group: "units", handle: ".grip", draggable: ".unit", onEnd: (e) => this.onDrop(e) }),
+        Sortable.create(el, {
+          ...common,
+          group: "units",
+          handle: ".grip",
+          draggable: ".unit",
+          // an online unit belongs to the source of its book
+          onMove: (e) => !(e.dragged.dataset["online"] && e.to !== e.from),
+          onEnd: (e) => this.onDrop(e),
+        }),
       );
     }
   }
@@ -676,7 +664,7 @@ export class LorekSeriesPage extends LitElement {
   }
 
   private async deleteBook(b: Book) {
-    const ok = await confirmDialog(`刪除「${b.title}」？`, `裡面的 ${b.units.length} 個單元會一起刪除，無法復原。`, { ok: "刪除", danger: true });
+    const ok = await confirmDialog(`刪除「${b.title}」？`, `裡面的 ${b.units.filter((u) => u.mode !== "online").length} 個單元會一起刪除，無法復原。`, { ok: "刪除", danger: true });
     if (ok) await this.run(() => api.deleteBook(this.sid, b.id));
   }
 
@@ -764,6 +752,14 @@ export class LorekSeriesPage extends LitElement {
   }
 
   private unitMenu(b: Book, u: Unit) {
+    if (u.mode === "online") {
+      menuDialog(u.title, [
+        { label: u.finished ? "標為未讀" : "標為已讀", run: () => this.toggleFinished(b, u) },
+        { label: "下載", run: () => this.downloadOnline(b, u) },
+        { label: "隱藏", run: () => this.setHidden(b, this.chapterOf(u), u.title, true) },
+      ]);
+      return;
+    }
     menuDialog(u.title, [
       { label: u.finished ? "標為未讀" : "標為已讀", run: () => this.toggleFinished(b, u) },
       { label: this.kind === "comic" ? "編輯頁面" : "編輯內容", run: () => (location.hash = this.editHref(b, u)) },
@@ -793,12 +789,26 @@ export class LorekSeriesPage extends LitElement {
   private renderUnit(s: Series, b: Book, u: Unit) {
     const p = s.progress;
     const cur = p?.book === b.id && p?.unit === u.id;
-    const cls = `unit ${cur ? "cur" : u.finished ? "read" : ""}`;
+    const online = u.mode === "online";
+    const cls = `unit ${cur ? "cur" : u.finished ? "read" : ""} ${online ? "online" : ""}`;
     const extra = cur && !u.finished ? (s.type === "comic" ? `p.${(p?.page ?? 0) + 1}` : p?.position ? `${Math.round(p.position * 100)}%` : "") : "";
+    const cloud = online ? html`<span class="cloud" title="未下載，從線上來源閱讀">☁</span>` : "";
     if (!this.manage) {
-      return html`<a class=${cls} href=${readHref(s, b.id, u.id, cur ? p!.page : 0)} title=${u.title}>
-        <span class="t">${cur ? "▶ " : ""}${u.title}</span>${u.finished ? "✓" : extra}
+      return html`<a class=${cls} href=${readHref(s, b.id, u.id, cur ? p!.page : 0)} title=${online ? `${u.title}（未下載，線上閱讀）` : u.title}>
+        ${cloud}<span class="t">${cur ? "▶ " : ""}${u.title}</span>${u.finished ? "✓" : extra}
       </a>`;
+    }
+    if (online) {
+      return html`<div class=${cls} data-unit=${u.id} data-online="1">
+        <span class="grip" title="拖曳排序（只能在這一本裡移動）">⠿</span>
+        ${cloud}<span class="t" title=${u.title}>${u.title} <small>${["未下載", u.finished ? "已讀" : extra].filter(Boolean).join("・")}</small></span>
+        <button class="btn sm ghost m-only" @click=${() => this.unitMenu(b, u)}>⋯</button>
+        <span class="ops d-only">
+          <button class="btn sm ghost" @click=${() => this.toggleFinished(b, u)}>${u.finished ? "未讀" : "已讀"}</button>
+          <button class="btn sm ghost" @click=${() => this.downloadOnline(b, u)}>下載</button>
+          <button class="btn sm ghost" @click=${() => this.setHidden(b, this.chapterOf(u), u.title, true)}>隱藏</button>
+        </span>
+      </div>`;
     }
     const mode = u.mode === "cbz" ? "cbz" : u.mode === "dir" ? "資料夾" : "";
     return html`<div class=${cls} data-unit=${u.id}>
@@ -815,51 +825,33 @@ export class LorekSeriesPage extends LitElement {
     </div>`;
   }
 
-  private renderGhost(b: Book, c: OnlineChapter, hidden: boolean) {
-    const cls = `unit ghost ${c.finished ? "read" : ""} ${hidden ? "hid" : ""}`;
-    return html`<div class=${cls}>
-      <a class="t" href=${this.ghostHref(b, c)} title=${`${c.title}（未下載，線上閱讀）`}>☁ ${c.title}</a>${c.finished ? "✓" : ""}
-      <button class="btn sm ghost more" title="下載、隱藏" @click=${() => this.ghostMenu(b, c, hidden)}>⋯</button>
-    </div>`;
-  }
-
-  // ghosts places the remote chapters of book b that are not downloaded
-  // among its units: each after the unit of the nearest chapter before it in
-  // the source ("" is before the first unit). Hidden ones are kept apart.
-  private ghosts(b: Book): { after: Map<string, OnlineChapter[]>; hidden: OnlineChapter[]; count: number } {
-    const after = new Map<string, OnlineChapter[]>();
-    const hidden: OnlineChapter[] = [];
-    let count = 0;
-    const ob = this.online[b.id];
-    if (!ob || !b.origin || this.manage) return { after, hidden, count };
-    const hide = new Set(b.origin.hidden ?? []);
-    const have = new Set(b.units.map((u) => u.id));
-    let anchor = "";
-    for (const c of ob.chapters) {
-      if (c.local && have.has(c.local)) {
-        anchor = c.local;
-        continue;
-      }
-      if (hide.has(c.id)) {
-        hidden.push(c);
-        continue;
-      }
-      const list = after.get(anchor);
-      if (list) list.push(c);
-      else after.set(anchor, [c]);
-      count++;
-    }
-    return { after, hidden, count };
+  // renderHidden lists the chapters hidden from book b, in manage mode.
+  private renderHidden(b: Book) {
+    const o = b.origin;
+    const hidden = new Set(o?.hidden ?? []);
+    const list = (o?.chapters ?? []).filter((c) => hidden.has(c.id) && !o?.units?.[c.id]);
+    if (!list.length) return "";
+    const open = this.showHidden.has(b.id);
+    return html`<div class="hidden-row">
+        <button @click=${() => this.toggleShowHidden(b)}>${open ? "▾" : "▸"} 已隱藏 ${list.length} ${this.series!.type === "comic" ? "章" : "篇"}</button>
+      </div>
+      ${open
+        ? list.map(
+            (c) => html`<div class="hrow">
+              <span class="t" title=${c.title}>${c.title}</span>
+              <button class="btn sm ghost" @click=${() => this.setHidden(b, c.id, c.title, false)}>取消隱藏</button>
+            </div>`,
+          )
+        : ""}`;
   }
 
   private renderBook(s: Series, b: Book) {
     const done = b.units.filter((u) => u.finished).length;
     const total = b.units.length;
     const word = s.type === "comic" ? "章" : "篇";
-    const g = this.ghosts(b);
+    const online = b.units.filter((u) => u.mode === "online").length;
     let stat = total === 0 ? "空" : done === total ? `${total} ${word}・已讀完` : done ? `${total} ${word}・${done} / ${total}` : `${total} ${word}`;
-    if (g.count) stat += `・${g.count} ${word}未下載`;
-    const showHidden = this.showHidden.has(b.id);
+    if (online) stat += `・${online} ${word}未下載`;
     const single = b.id === "-";
     const m = this.manage;
     return html`<div class="card vol" data-book=${b.id}>
@@ -869,7 +861,9 @@ export class LorekSeriesPage extends LitElement {
           ? m
             ? html`<h3 class="muted" style="font-weight:400">（單本系列，本名為 <code>-</code>）</h3>`
             : html`<h3>${s.type === "comic" ? "章節" : "目錄"}</h3>`
-          : html`<h3>${b.title}</h3>`}
+          : single
+            ? html`<h3>-<span class="muted" style="font-weight:400">（未命名）</span></h3>`
+            : html`<h3>${b.title}</h3>`}
         <span class="muted">${stat}</span>
         ${m
           ? html`<span class="wraprow">
@@ -888,16 +882,8 @@ export class LorekSeriesPage extends LitElement {
         ${b.origin && !m ? this.renderOriginLink(b) : ""}
       </div>
       ${b.origin && m ? this.renderOrigin(b) : ""}
-      <div class="units" data-book=${b.id}>
-        ${(g.after.get("") ?? []).map((c) => this.renderGhost(b, c, false))}
-        ${b.units.map((u) => html`${this.renderUnit(s, b, u)}${(g.after.get(u.id) ?? []).map((c) => this.renderGhost(b, c, false))}`)}
-      </div>
-      ${g.hidden.length
-        ? html`<div class="hidden-row">
-              <button @click=${() => this.toggleShowHidden(b)}>${showHidden ? "▾" : "▸"} 已隱藏 ${g.hidden.length} ${word}</button>
-            </div>
-            ${showHidden ? html`<div class="units">${g.hidden.map((c) => this.renderGhost(b, c, true))}</div>` : ""}`
-        : ""}
+      <div class="units" data-book=${b.id}>${b.units.map((u) => this.renderUnit(s, b, u))}</div>
+      ${m && b.origin ? this.renderHidden(b) : ""}
     </div>`;
   }
 

@@ -238,9 +238,9 @@ func TestRemoteAPI(t *testing.T) {
 	if !ser.Chapters[0].Finished || !ser.Chapters[1].Finished || ser.ViewMode != "webtoon" || ser.Progress.Page != 1 {
 		t.Fatalf("series after reading %+v", ser)
 	}
-	var recent []recentItem
-	e.json("GET", "/api/remote/home/recent", nil, &recent)
-	if len(recent) != 1 || recent[0].Name != "勇者" || recent[0].UnitTitle != "第1話" {
+	var recent []historyItem
+	e.json("GET", "/api/history", nil, &recent)
+	if len(recent) != 1 || recent[0].Name != "勇者" || recent[0].UnitTitle != "第1話" || recent[0].SourceName == "" {
 		t.Fatalf("recent %+v", recent)
 	}
 	if resp := e.json("PUT", "/api/remote/home/series/..%2Fx/progress", library.ProgressUpdate{Unit: "1"}, nil); resp.StatusCode != 404 {

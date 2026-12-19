@@ -241,11 +241,20 @@ func (s *Server) renameSeries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ser)
 }
 
+// deleteSeries deletes a series; the progress of its books linked to online
+// sources goes back there.
 func (s *Server) deleteSeries(w http.ResponseWriter, r *http.Request) {
-	if err := s.lib.DeleteSeries(r.PathValue("sid")); err != nil {
+	sid := r.PathValue("sid")
+	if ls, err := s.lib.Series(sid); err == nil {
+		for _, b := range ls.Books {
+			s.moveOut(ls, b.ID)
+		}
+	}
+	if err := s.lib.DeleteSeries(sid); err != nil {
 		fail(w, err)
 		return
 	}
+	s.hist.forget(s, sid)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -314,6 +323,7 @@ func (s *Server) putProgress(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	s.hist.recordLocal(s, ser, req)
 	writeJSON(w, http.StatusOK, ser.Progress)
 }
 
@@ -409,6 +419,8 @@ type articleResponse struct {
 	Markdown string           `json:"markdown"`
 	Prev     *library.UnitRef `json:"prev"`
 	Next     *library.UnitRef `json:"next"`
+	// Base is where the relative image paths of an online unit resolve.
+	Base string `json:"base,omitempty"`
 }
 
 func (s *Server) getArticle(w http.ResponseWriter, r *http.Request) {
@@ -420,6 +432,15 @@ func (s *Server) getArticle(w http.ResponseWriter, r *http.Request) {
 	}
 	if ser.Type != library.KindNovel {
 		fail(w, library.ErrWrongKind)
+		return
+	}
+	if t, online, err := s.onlineUnit(ser, bid, uid); online {
+		if err == nil {
+			err = s.onlineArticle(w, r, ser, bid, uid, t)
+		}
+		if err != nil {
+			onlineFail(w, err)
+		}
 		return
 	}
 	// the content goes through the Source interface (spec §7); the ETag
@@ -436,7 +457,7 @@ func (s *Server) getArticle(w http.ResponseWriter, r *http.Request) {
 	}
 	prev, next := ser.Neighbors(bid, uid)
 	w.Header().Set("ETag", a.ETag)
-	writeJSON(w, http.StatusOK, articleResponse{a.Title, md, prev, next})
+	writeJSON(w, http.StatusOK, articleResponse{a.Title, md, prev, next, ""})
 }
 
 func (s *Server) createArticle(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +560,15 @@ func (s *Server) getChapter(w http.ResponseWriter, r *http.Request) {
 		fail(w, library.ErrWrongKind)
 		return
 	}
+	if t, online, err := s.onlineUnit(ser, bid, uid); online {
+		if err == nil {
+			err = s.onlineChapter(w, r, ser, bid, uid, t)
+		}
+		if err != nil {
+			onlineFail(w, err)
+		}
+		return
+	}
 	c, err := s.lib.Chapter(sid, bid, uid)
 	if err != nil {
 		fail(w, err)
@@ -554,6 +584,20 @@ func (s *Server) getPage(w http.ResponseWriter, r *http.Request) {
 	index, err := strconv.Atoi(r.PathValue("page"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if _, ok := library.OnlineChapter(uid); ok {
+		ser, err := s.lib.Series(sid)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		t, _, err := s.onlineUnit(ser, bid, uid)
+		if err != nil {
+			onlineFail(w, err)
+			return
+		}
+		s.serveRemotePage(w, r, t.rm, t.series, t.chapter, index)
 		return
 	}
 	pf, err := s.lib.OpenPage(sid, bid, uid, index)

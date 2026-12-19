@@ -1,7 +1,7 @@
 import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { BrowseMode, Catalog, Category, RecentItem, RemoteItem, SourceConfig, SourceType } from "../api.ts";
+import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, SourceType } from "../api.ts";
 import { confirmCheckDialog, confirmDialog } from "../components/dialog.ts";
 import { openSourceForm } from "../components/source-form.ts";
 import { href } from "../router.ts";
@@ -12,7 +12,7 @@ import "../components/cover.ts";
 import "../components/downloads.ts";
 import "../components/nav.ts";
 
-type Tab = "recent" | "library" | "browse";
+type Tab = "library" | "browse";
 
 interface Results {
   items: RemoteItem[];
@@ -52,7 +52,6 @@ export class LorekExplore extends LitElement {
   @state() accessor status: Record<string, Status> = {};
   @state() accessor catalogs: Catalog[] = [];
   @state() accessor categories: Category[] = [];
-  @state() accessor recent: RecentItem[] | null = null;
   @state() accessor results: Results | null = null;
   @state() accessor loading = false;
   @state() accessor error = "";
@@ -317,7 +316,6 @@ export class LorekExplore extends LitElement {
     for (const [k, r] of cache) if (k.startsWith(rid + "?")) cache.set(k, { ...r, items: fix(r.items) });
     const cur = cache.get(this.key());
     if (this.results && cur) this.results = cur;
-    if (this.recent) this.recent = fix(this.recent);
   }
 
   private async loadSources() {
@@ -377,7 +375,7 @@ export class LorekExplore extends LitElement {
 
   private get tab(): Tab {
     const t = this.query.get("tab");
-    return t === "library" || t === "browse" ? t : "recent";
+    return t === "browse" ? t : "library";
   }
 
   private get mode(): BrowseMode {
@@ -438,17 +436,6 @@ export class LorekExplore extends LitElement {
     this.error = "";
     const rid = this.rid;
     const tab = this.tab;
-    if (tab === "recent") {
-      this.results = null;
-      this.recent = null;
-      try {
-        const r = await api.remoteRecent(rid);
-        if (rid === this.rid) this.recent = r;
-      } catch (e) {
-        this.error = e instanceof Error ? e.message : String(e);
-      }
-      return;
-    }
     const key = this.key();
     const cached = cache.get(key);
     if (cached) {
@@ -507,7 +494,7 @@ export class LorekExplore extends LitElement {
 
   private card(rid: string, id: string, name: string, meta: unknown, local = "") {
     const sel = this.selected;
-    if (sel && this.tab !== "recent") {
+    if (sel) {
       const on = sel.has(id);
       return html`<div class="book pick ${on ? "on" : ""} ${local ? "dim" : ""}" title=${local ? "已在書架" : ""}
           @click=${() => !local && !this.adding && this.togglePick(id)}>
@@ -617,24 +604,11 @@ export class LorekExplore extends LitElement {
         : ""}`;
   }
 
-  private renderRecent() {
-    const list = this.recent;
-    if (!list) return this.error ? "" : html`<div class="spinner">載入中…</div>`;
-    if (!list.length) return html`<div class="empty">還沒有在這裡讀過的作品。到「書庫」或「來源」找找看。</div>`;
-    return html`<div class="grid">
-      ${list.map((it) =>
-        this.card(this.rid, it.id, it.name || it.id, html`
-          ${it.local ? html`<span class="badge local">書架</span>` : ""}
-          <span>${it.unitTitle || "繼續閱讀"}</span>`),
-      )}
-    </div>`;
-  }
-
   private renderControls() {
     const tab = this.tab;
-    const tabs: [Tab, string][] = [["recent", "最近閱讀"], ["library", "書庫"], ["browse", "來源"]];
+    const tabs: [Tab, string][] = [["library", "書庫"], ["browse", "來源"]];
     const tabSeg = html`<div class="seg">
-      ${tabs.map(([t, l]) => html`<button class=${tab === t ? "on" : ""} @click=${() => this.go({ tab: t === "recent" ? "" : t, category: "" })}>${l}</button>`)}
+      ${tabs.map(([t, l]) => html`<button class=${tab === t ? "on" : ""} @click=${() => this.go({ tab: t === "library" ? "" : t, category: "" })}>${l}</button>`)}
     </div>`;
     if (tab === "library") {
       return html`<div class="controls">${tabSeg}${this.hideLocalChip()}${this.pickChip()}</div>
@@ -744,8 +718,8 @@ export class LorekExplore extends LitElement {
         <h1>${src?.name ?? ""}</h1>
         ${this.renderControls()}
         ${this.error ? html`<div class="error" style="margin-bottom:12px">${this.error}</div>` : ""}
-        ${this.tab === "recent" ? this.renderRecent() : this.renderItems()}
+        ${this.renderItems()}
       </div>
-      ${this.tab === "recent" ? "" : this.renderPickbar()}`;
+      ${this.renderPickbar()}`;
   }
 }

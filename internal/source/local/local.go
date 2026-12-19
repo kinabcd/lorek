@@ -83,6 +83,9 @@ func (s *Source) Series(ctx context.Context, id string) (*source.SeriesDetail, e
 	for _, b := range ser.Books {
 		book := source.Book{ID: b.ID, Title: b.Title, Units: []source.Unit{}}
 		for _, u := range b.Units {
+			if u.Mode == library.ModeOnline {
+				continue // read through its own source
+			}
 			book.Units = append(book.Units, source.Unit{ID: u.ID, Title: u.Title})
 		}
 		d.Books = append(d.Books, book)

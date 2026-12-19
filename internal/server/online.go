@@ -1,89 +1,298 @@
 package server
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
+	"time"
 
+	"github.com/kinabcd/lorek/internal/library"
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// The chapters of the online series that the books of a bookshelf series
-// are linked to, so the series page can list those not downloaded, to read
-// online, download or hide.
+// Online units (see library.ModeOnline): the chapters of a linked book not
+// downloaded are read through the source from the bookshelf, and the
+// reading progress of a remote series on the bookshelf is kept in its
+// progress.json:
+//   - putting it on the bookshelf moves the progress kept online in;
+//   - while it is there, the online reader reads and writes that progress;
+//   - unlinking or deleting it moves the progress back.
+//
+// Volumes of a novel that have no book yet stay online, as before.
 
-type onlineChapter struct {
-	source.Unit
-	Finished bool `json:"finished"` // read online
-	// Local is the unit of the book downloaded from the chapter, "" when
-	// there is none.
-	Local  string `json:"local,omitempty"`
-	Hidden bool   `json:"hidden,omitempty"`
-}
-
-// onlineBook is the remote chapters of a linked book, in the order of the
-// source.
-type onlineBook struct {
-	Book     string          `json:"book"`
-	Chapters []onlineChapter `json:"chapters"`
-	Error    string          `json:"error,omitempty"`
-}
-
-// getOnline lists the remote chapters of each linked book. The chapter list
-// kept from the last fetch is used; the source is asked only when there is
-// none.
-func (s *Server) getOnline(w http.ResponseWriter, r *http.Request) {
-	ls, err := s.lib.Series(r.PathValue("sid"))
-	if err != nil {
-		fail(w, err)
-		return
+// catalogOf is the chapter list of book rbook of d, or of every book when
+// rbook is "".
+func catalogOf(d *source.SeriesDetail, rbook string) []library.OriginChapter {
+	out := []library.OriginChapter{}
+	for _, b := range d.Books {
+		if rbook != "" && b.ID != rbook {
+			continue
+		}
+		for _, u := range b.Units {
+			out = append(out, library.OriginChapter{ID: u.ID, Title: u.Title, Uploaded: u.Uploaded})
+		}
 	}
-	type key struct{ source, id string }
-	catalogs := map[key][]source.Book{}
-	errs := map[key]string{}
-	out := []onlineBook{}
-	for i := range ls.Books {
-		b := &ls.Books[i]
-		o := b.Origin
-		if o == nil {
-			continue
-		}
-		k := key{o.Source, o.ID}
-		cat, ok := catalogs[k]
-		if !ok && errs[k] == "" {
-			st := s.readState(o.Source, o.ID)
-			cat = st.Catalog
-			if cat == nil {
-				if rm, ok := s.remote(o.Source); !ok {
-					errs[k] = "線上來源「" + o.Source + "」已不在設定中"
-				} else if d, err := s.detail(r, rm, o.ID, false); err != nil {
-					errs[k] = err.Error()
-				} else {
-					cat = d.Books
-				}
-			}
-			catalogs[k] = cat
-		}
-		if e := errs[k]; e != "" {
-			out = append(out, onlineBook{Book: b.ID, Chapters: []onlineChapter{}, Error: e})
-			continue
-		}
-		finished := s.readState(o.Source, o.ID).Finished
-		ob := onlineBook{Book: b.ID, Chapters: []onlineChapter{}}
-		for _, rb := range cat {
-			if o.Book != "" && rb.ID != o.Book {
+	return out
+}
+
+// saveCatalog records the chapter list of d in the bookshelf books linked
+// to it.
+func (s *Server) saveCatalog(rid, sid string, d *source.SeriesDetail) {
+	for _, sum := range s.lib.List() {
+		for _, o := range sum.Origins {
+			if o.Source != rid || o.ID != sid {
 				continue
 			}
-			for _, u := range rb.Units {
-				c := onlineChapter{Unit: u, Finished: slices.Contains(finished[rb.ID], u.ID), Hidden: o.IsHidden(u.ID)}
-				if lu, ok := ls.OriginUnit(b.ID, u.ID); ok {
-					c.Local = lu
-				}
-				ob.Chapters = append(ob.Chapters, c)
+			if _, err := s.lib.SetCatalog(sum.ID, o.Book, catalogOf(d, o.RemoteBook)); err != nil {
+				slog.Warn("chapter list", "series", sum.ID, "book", o.Book, "err", err)
 			}
 		}
-		out = append(out, ob)
 	}
-	writeJSON(w, http.StatusOK, out)
+}
+
+// keptDetail returns the series detail fetched last, if it is still kept.
+func (s *Server) keptDetail(rid, sid string) *source.SeriesDetail {
+	s.rem.mu.Lock()
+	defer s.rem.mu.Unlock()
+	if c, ok := s.rem.details[rid+"/"+sid]; ok {
+		return c.d
+	}
+	return nil
+}
+
+// moveIn moves the progress kept online for the chapters of book bid of
+// series sid into the bookshelf, after the book was linked.
+func (s *Server) moveIn(sid, bid string) {
+	ls, err := s.lib.Series(sid)
+	if err != nil {
+		return
+	}
+	b := ls.FindBook(bid)
+	if b == nil || b.Origin == nil {
+		return
+	}
+	o := b.Origin
+	st := s.readState(o.Source, o.ID)
+	mine := func(rbook string) bool { return o.Book == "" || rbook == o.Book }
+	var finished []string
+	for rbook, list := range st.Finished {
+		if mine(rbook) {
+			finished = append(finished, list...)
+		}
+	}
+	var at *library.OnlinePosition
+	if st.Unit != "" && mine(st.Book) {
+		at = &library.OnlinePosition{Chapter: st.Unit, Page: st.Page, Position: st.Position, UpdatedAt: st.UpdatedAt}
+	}
+	if len(finished) > 0 || at != nil {
+		if _, err := s.lib.ImportOnlineProgress(sid, bid, finished, at); err != nil {
+			slog.Warn("move progress in", "series", sid, "err", err)
+			return
+		}
+		if _, err := s.updateState(o.Source, o.ID, func(st *remoteState) {
+			for rbook := range st.Finished {
+				if mine(rbook) {
+					delete(st.Finished, rbook)
+				}
+			}
+			if at != nil {
+				st.Book, st.Unit, st.UnitTitle, st.Page, st.Position = "", "", "", 0, 0
+			}
+		}); err != nil {
+			slog.Warn("move progress in", "series", sid, "err", err)
+		}
+	}
+	s.hist.toLocal(s, o.Source, o.ID, sid)
+}
+
+// moveOut moves the progress of the chapters of book bid of ls back online,
+// before the book is unlinked or the series deleted. Units downloaded stay
+// read on the bookshelf as well.
+func (s *Server) moveOut(ls *library.Series, bid string) {
+	b := ls.FindBook(bid)
+	if b == nil || b.Origin == nil {
+		return
+	}
+	o := b.Origin
+	finished, at := ls.OnlineProgress(bid)
+	if len(finished) > 0 || at != nil {
+		d := s.keptDetail(o.Source, o.ID)
+		bookOf := func(ch string) (rbook, title string) {
+			rbook = o.Book
+			if d != nil {
+				if p, ok := neighbors(d, ch); ok {
+					return p.book, p.title
+				}
+			}
+			for _, c := range o.Chapters {
+				if c.ID == ch {
+					title = c.Title
+				}
+			}
+			if rbook == "" {
+				rbook = source.OnlineBook
+			}
+			return rbook, title
+		}
+		if _, err := s.updateState(o.Source, o.ID, func(st *remoteState) {
+			for _, ch := range finished {
+				rbook, _ := bookOf(ch)
+				setFinished(st, rbook, ch, true)
+			}
+			if at != nil && (st.Unit == "" || at.UpdatedAt.After(st.UpdatedAt)) {
+				st.Book, st.UnitTitle = bookOf(at.Chapter)
+				st.Unit, st.Page, st.Position, st.UpdatedAt = at.Chapter, at.Page, at.Position, at.UpdatedAt
+			}
+			if st.Name == "" {
+				st.Name = ls.Name
+			}
+			if st.Kind == "" {
+				st.Kind = source.Kind(ls.Type)
+			}
+		}); err != nil {
+			slog.Warn("move progress out", "series", ls.ID, "err", err)
+		}
+	}
+	s.hist.toRemote(s, ls, bid)
+}
+
+// linkedUnit returns the bookshelf unit standing for chapter ch of book
+// rbook of remote series rsid, when that book is on the bookshelf.
+func (s *Server) linkedUnit(rid, rsid, rbook, ch string) (*library.Series, string, string, bool) {
+	lid, _ := s.lib.FindOrigin(rid, rsid)
+	if lid == "" {
+		return nil, "", "", false
+	}
+	ls, err := s.lib.Series(lid)
+	if err != nil {
+		return nil, "", "", false
+	}
+	lb := ls.OriginBook(rid, rsid, rbook)
+	if lb == nil {
+		return nil, "", "", false
+	}
+	return ls, lb.ID, ls.ChapterUnit(lb.ID, ch), true
+}
+
+// progressOf is the reading progress of remote series d as the online
+// reader sees it: from the bookshelf for its books there, from the state
+// kept online for the others.
+func (s *Server) progressOf(rid string, d *source.SeriesDetail, st remoteState) *progressView {
+	pv := st.progress()
+	lid, _ := s.lib.FindOrigin(rid, d.ID)
+	if lid == "" {
+		return pv
+	}
+	ls, err := s.lib.Series(lid)
+	if err != nil {
+		return pv
+	}
+	if pv == nil {
+		pv = &progressView{Finished: map[string][]string{}}
+	}
+	for _, b := range d.Books {
+		lb := ls.OriginBook(rid, d.ID, b.ID)
+		if lb == nil {
+			continue
+		}
+		delete(pv.Finished, b.ID)
+		p := ls.Progress
+		for _, u := range b.Units {
+			uid := ls.ChapterUnit(lb.ID, u.ID)
+			if p != nil && slices.Contains(p.Finished[lb.ID], uid) {
+				pv.Finished[b.ID] = append(pv.Finished[b.ID], u.ID)
+			}
+			if p != nil && p.Book == lb.ID && p.Unit == uid && (pv.Unit == "" || !p.UpdatedAt.Before(pv.UpdatedAt)) {
+				pv.Book, pv.Unit, pv.Page, pv.Position, pv.UpdatedAt = b.ID, u.ID, p.Page, p.Position, p.UpdatedAt
+			}
+		}
+	}
+	if pv.Unit == "" && len(pv.Finished) == 0 {
+		return nil
+	}
+	return pv
+}
+
+// onlineTarget is where an online unit of the bookshelf is read.
+type onlineTarget struct {
+	rm      *remote
+	series  string // remote series
+	chapter string
+}
+
+var errSourceGone = errors.New("這一本連結的線上來源已不在設定中")
+
+// onlineUnit resolves unit uid of book bid when it is an online unit.
+func (s *Server) onlineUnit(ls *library.Series, bid, uid string) (onlineTarget, bool, error) {
+	ch, ok := library.OnlineChapter(uid)
+	if !ok {
+		return onlineTarget{}, false, nil
+	}
+	b := ls.FindBook(bid)
+	if b == nil || b.Origin == nil || !slices.ContainsFunc(b.Origin.Chapters, func(c library.OriginChapter) bool { return c.ID == ch }) {
+		return onlineTarget{}, true, library.ErrNotFound
+	}
+	rm, ok := s.remote(b.Origin.Source)
+	if !ok {
+		return onlineTarget{}, true, errSourceGone
+	}
+	return onlineTarget{rm, b.Origin.ID, ch}, true, nil
+}
+
+// onlineFail reports an error reading an online unit.
+func onlineFail(w http.ResponseWriter, err error) {
+	if errors.Is(err, errSourceGone) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	remoteFail(w, err)
+}
+
+// onlineChapter serves the pages of online comic unit uid, with its
+// neighbors on the bookshelf.
+func (s *Server) onlineChapter(w http.ResponseWriter, r *http.Request, ls *library.Series, bid, uid string, t onlineTarget) error {
+	_, p, err := s.locate(r, t.rm, t.series, t.chapter)
+	if err != nil {
+		return err
+	}
+	pages, err := t.rm.src.Pages(r.Context(), t.series, p.book, t.chapter)
+	if err != nil {
+		return err
+	}
+	s.preparePages(s.readCacheDir(t.rm.cfg.ID, t.series, t.chapter), len(pages))
+	prev, next := ls.Neighbors(bid, uid)
+	_, u := ls.FindUnit(bid, uid)
+	title := p.title
+	if u != nil {
+		title = u.Title
+	}
+	writeJSON(w, http.StatusOK, chapterResponse{title, library.ModeOnline, toPages(pages), prev, next})
+	return nil
+}
+
+// onlineArticle serves online novel unit uid, with its neighbors on the
+// bookshelf; its images come from the source.
+func (s *Server) onlineArticle(w http.ResponseWriter, r *http.Request, ls *library.Series, bid, uid string, t onlineTarget) error {
+	_, p, err := s.locate(r, t.rm, t.series, t.chapter)
+	if err != nil {
+		return err
+	}
+	md, err := t.rm.src.Article(r.Context(), t.series, p.book, t.chapter)
+	if err != nil {
+		return err
+	}
+	prev, next := ls.Neighbors(bid, uid)
+	_, u := ls.FindUnit(bid, uid)
+	title := p.title
+	if u != nil {
+		title = u.Title
+	}
+	base := "/api/remote/" + url.PathEscape(t.rm.cfg.ID) + "/series/" + url.PathEscape(t.series) + "/asset/" +
+		url.PathEscape(p.book) + "/" + url.PathEscape(t.chapter) + "/"
+	writeJSON(w, http.StatusOK, articleResponse{title, md, prev, next, base})
+	return nil
 }
 
 // putHidden hides remote chapters from a linked book, or shows them again.
@@ -103,6 +312,12 @@ func (s *Server) putHidden(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) onlineRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/series/{sid}/online", s.getOnline)
 	mux.HandleFunc("PUT /api/series/{sid}/books/{bid}/hidden", s.putHidden)
+	mux.HandleFunc("GET /api/history", s.getHistory)
+	mux.HandleFunc("DELETE /api/history", s.clearHistory)
+}
+
+// stamp is the time a progress update is recorded at.
+func stamp() time.Time {
+	return time.Now().UTC().Truncate(time.Second)
 }

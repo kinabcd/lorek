@@ -297,10 +297,6 @@ func (s *Server) startDownload(w http.ResponseWriter, r *http.Request, rm *remot
 		remoteFail(w, err)
 		return
 	}
-	if local == "" {
-		// Fetched before the series was on the bookshelf.
-		s.saveCatalog(rm.cfg.ID, sid, d)
-	}
 	want := map[string]bool{}
 	for _, c := range req.Chapters {
 		want[c] = true
@@ -447,6 +443,13 @@ func (s *Server) addVolume(ls *library.Series, rid, id, rbook, title string) (*l
 		if err == nil && follows(ls, rid, id) && ls.Follow.NoAutoUpdate {
 			next, err = s.lib.SetAutoUpdate(ls.ID, bid, false)
 		}
+		if err == nil {
+			if d := s.keptDetail(rid, id); d != nil {
+				s.saveCatalog(rid, id, d)
+			}
+			s.moveIn(ls.ID, bid)
+			next, err = s.lib.Series(ls.ID)
+		}
 		return next, bid, err
 	}
 }
@@ -580,6 +583,11 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 		}
 	}
 	meta := library.EditableMeta{Name: d.Name, Authors: d.Authors, Tags: tags, Status: d.Status, Summary: d.Summary}
+	if kind == library.KindComic {
+		// How it was read online.
+		st := s.readState(rm.cfg.ID, d.ID)
+		meta.ViewMode, meta.Direction = st.ViewMode, st.Direction
+	}
 	ls, err := s.lib.CreateSeries(folder, kind, meta)
 	if err != nil {
 		return nil, err
@@ -597,6 +605,13 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 	}
 	if err != nil {
 		return nil, err
+	}
+	if kind == library.KindComic {
+		s.saveCatalog(rm.cfg.ID, d.ID, d)
+		s.moveIn(ls.ID, source.OnlineBook)
+		if ls, err = s.lib.Series(ls.ID); err != nil {
+			return nil, err
+		}
 	}
 	if rc, ct, err := rm.src.Cover(ctx, d.ID); err == nil {
 		if with, err := s.lib.SetCover(ls.ID, ct, rc); err == nil {

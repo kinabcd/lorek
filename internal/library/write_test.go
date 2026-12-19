@@ -153,8 +153,9 @@ func TestProgress(t *testing.T) {
 
 func TestBooks(t *testing.T) {
 	dir, l := sampleLibrary(t)
-	if _, err := l.CreateBook("小精灵是恶棍", "第二部"); !errors.Is(err, ErrExists) {
-		t.Fatalf("lone non-empty '-': %v", err)
+	// A book can be added next to a lone "-".
+	if s, err := l.CreateBook("小精灵是恶棍", "第二部"); err != nil || len(s.Books) != 2 || s.FindBook("-") == nil {
+		t.Fatalf("next to a lone '-': %v", err)
 	}
 	if _, err := l.SaveOrder("範例小說", Order{Books: []string{"第二卷", "第一卷"}, Units: map[string][]string{"第一卷": {"第2章.md"}}}); err != nil {
 		t.Fatal(err)

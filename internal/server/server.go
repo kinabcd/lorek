@@ -33,6 +33,7 @@ type Server struct {
 	dl     downloads
 	cache  cacheState
 	upd    updater
+	hist   history
 	hub    hub
 	cancel context.CancelFunc
 
