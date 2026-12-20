@@ -248,7 +248,7 @@ func (s *Server) requeue(j *Job) bool {
 
 // permanent reports errors that a retry will not fix.
 func permanent(err error) bool {
-	return errors.Is(err, library.ErrNotFound) || errors.Is(err, library.ErrWrongKind) ||
+	return errors.Is(err, errNoBook) || errors.Is(err, library.ErrNotFound) || errors.Is(err, library.ErrWrongKind) ||
 		errors.Is(err, source.ErrNotFound) || errors.Is(err, source.ErrWrongKind)
 }
 
@@ -369,22 +369,17 @@ type downloadResponse struct {
 }
 
 // jobBook returns the bookshelf book of job j, made and linked when the
-// job is for a novel volume the series does not have yet: books appear when
-// their first chapter is downloaded.
+// series has none for its remote book yet: books appear when their first
+// chapter is downloaded. A series no longer linked to the remote series of
+// the job, as when it was switched to another source while the job waited,
+// gets nothing: the chapters would not be those of its book.
 func (s *Server) jobBook(j *Job) (string, error) {
 	ls, err := s.lib.Series(j.Local)
 	if err != nil {
 		return "", err
 	}
-	s.dl.mu.Lock()
-	bid := j.book
-	s.dl.mu.Unlock()
-	if bid != "" && ls.FindBook(bid) != nil {
-		return bid, nil
-	}
-	if lb := ls.OriginBook(j.Source, j.Series, j.remoteBook()); lb != nil {
-		bid = lb.ID
-	} else if s.jobVolumes(j, ls) {
+	bid := s.knownBook(j, ls)
+	if bid == "" && s.jobVolumes(j, ls) && jobLinked(j, ls) {
 		kind := library.KindNovel
 		if j.Kind == source.KindComic {
 			kind = library.KindComic
@@ -392,7 +387,8 @@ func (s *Server) jobBook(j *Job) (string, error) {
 		if _, bid, err = s.addVolume(ls, kind, j.Source, j.Series, j.remoteBook(), j.btitle); err != nil {
 			return "", err
 		}
-	} else {
+	}
+	if bid == "" {
 		return "", errNoBook
 	}
 	s.updateJob(j, func(j *Job) { j.book = bid })
@@ -420,18 +416,29 @@ func (s *Server) jobNovel(j *Job, ls *library.Series) bool {
 	return ls.Type == library.KindNovel
 }
 
-// knownBook returns the bookshelf book of job j without making one, or "".
+// knownBook returns the bookshelf book of job j without making one, or "":
+// the book still linked to the remote book of the job.
 func (s *Server) knownBook(j *Job, ls *library.Series) string {
 	s.dl.mu.Lock()
 	bid := j.book
 	s.dl.mu.Unlock()
-	if bid != "" && ls.FindBook(bid) != nil {
+	if b := ls.FindBook(bid); b != nil && b.Origin != nil && b.Origin.Source == j.Source && b.Origin.ID == j.Series &&
+		(b.Origin.Book == "" || b.Origin.Book == j.remoteBook()) {
 		return bid
 	}
 	if lb := ls.OriginBook(j.Source, j.Series, j.remoteBook()); lb != nil {
 		return lb.ID
 	}
 	return ""
+}
+
+// jobLinked reports whether series ls is still linked to the remote series
+// of job j: it follows it, or one of its books is linked there.
+func jobLinked(j *Job, ls *library.Series) bool {
+	if ls.FollowOf(j.Source, j.Series) != nil {
+		return true
+	}
+	return slices.ContainsFunc(ls.Origins(), func(o library.OriginRef) bool { return o.Source == j.Source && o.ID == j.Series })
 }
 
 // addVolume adds to series ls a book of type kind named title, linked to
@@ -718,18 +725,26 @@ func (s *Server) runJob(j *Job) {
 		if j.ctx.Err() != nil {
 			break
 		}
-		// It may have been downloaded by another job meanwhile.
-		if ls, err := s.lib.Series(j.Local); err == nil {
-			if _, done := ls.OriginUnit(s.knownBook(j, ls), u.ID); done {
+		var err error
+		if ls, lerr := s.lib.Series(j.Local); lerr == nil {
+			bid := s.knownBook(j, ls)
+			// It may have been downloaded by another job meanwhile.
+			if _, done := ls.OriginUnit(bid, u.ID); done {
 				s.updateJob(j, func(j *Job) {
 					j.Done++
 					drop(j, u.ID)
 				})
 				continue
 			}
+			// Nothing is fetched for a series no longer linked there.
+			if bid == "" && !(s.jobVolumes(j, ls) && jobLinked(j, ls)) {
+				err = errNoBook
+			}
 		}
-		s.updateJob(j, func(j *Job) { j.Current = fmt.Sprintf("%s（%d/%d）", u.Title, i+1, len(todo)) })
-		err := s.downloadChapter(j, i, len(todo), u)
+		if err == nil {
+			s.updateJob(j, func(j *Job) { j.Current = fmt.Sprintf("%s（%d/%d）", u.Title, i+1, len(todo)) })
+			err = s.downloadChapter(j, i, len(todo), u)
+		}
 		switch {
 		case err == nil:
 			s.updateJob(j, func(j *Job) {

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -250,5 +251,38 @@ func TestRemoteOddIDs(t *testing.T) {
 	}
 	if o := local.Books[0].Origin; o == nil || o.ID != oddSeries || o.Units[oddUnit] == "" {
 		t.Fatalf("origin %+v", local.Books[0].Origin)
+	}
+}
+
+// A job queued for a book that was then linked to another work does not
+// put its chapters there: they would be no chapters of that work.
+func TestJobBookSwitched(t *testing.T) {
+	e := newEnv(t)
+	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站"}}, nil); resp.StatusCode != 200 {
+		t.Fatalf("sources: %d", resp.StatusCode)
+	}
+	var ls *library.Series
+	if resp := e.json("POST", "/api/remote/cm/series/"+url.PathEscape(oddSeries)+"/add", addRequest{Folder: "換來源", Books: true}, &ls); resp.StatusCode != 201 {
+		t.Fatalf("add: %d", resp.StatusCode)
+	}
+	j := &Job{Source: "cm", Series: oddSeries, Local: ls.ID, Kind: source.KindComic, book: source.OnlineBook}
+	if bid, err := e.s.jobBook(j); err != nil || bid != source.OnlineBook {
+		t.Fatalf("linked: %q %v", bid, err)
+	}
+
+	// The book now downloads from another work, and the series follows
+	// that one instead.
+	if _, err := e.lib.Unfollow(ls.ID, "cm", oddSeries); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.lib.Link(ls.ID, source.OnlineBook, "cm", "c1", "b1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if bid, err := e.s.jobBook(j); !errors.Is(err, errNoBook) || !permanent(err) {
+		t.Fatalf("switched: %q %v", bid, err)
+	}
+	ls, _ = e.lib.Series(ls.ID)
+	if len(ls.Books) != 1 || len(ls.Books[0].Origin.Units) != 0 {
+		t.Fatalf("books %+v", ls.Books)
 	}
 }
