@@ -1,5 +1,6 @@
 import { css, html, LitElement, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 import * as api from "../api.ts";
 import type { Chapter, Config, Direction, RemoteSeries, Series, UnitRef, ViewMode } from "../api.ts";
 import { menuDialog } from "../components/dialog.ts";
@@ -49,6 +50,9 @@ export class LorekComicReader extends LitElement {
   // webtoon: pages that keep an <img>, and sizes learned from loaded images
   @state() accessor range: [number, number] = [0, -1];
   @state() accessor sizes: Map<number, [number, number]> = new Map();
+  // the page addresses loaded, or that failed to: until then a page shows
+  // that it is loading, not the page shown before in its place
+  @state() accessor loaded: Map<string, boolean> = new Map();
 
   static override styles = [
     theme,
@@ -165,6 +169,35 @@ export class LorekComicReader extends LitElement {
         justify-items: center;
         color: var(--c-muted);
       }
+      .loading {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: var(--c-muted);
+        pointer-events: none;
+        /* a page loaded at once does not flash it */
+        animation: appear 0s 0.15s both;
+      }
+      .loading.busy::after {
+        content: "";
+        width: 36px;
+        height: 36px;
+        border: 3px solid color-mix(in srgb, currentColor 25%, transparent);
+        border-top-color: currentColor;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @keyframes appear {
+        from {
+          visibility: hidden;
+        }
+      }
       .msg {
         position: fixed;
         inset: 0;
@@ -273,6 +306,7 @@ export class LorekComicReader extends LitElement {
       this.slider = this.page;
       this.range = [this.page - cfg.webtoonKeepBefore, this.page + cfg.webtoonKeepAfter];
       this.chapter = c;
+      this.loaded = new Map();
       this.restorePending = true;
       this.bars = false;
       document.title = `${c.title} - ${s.name}`;
@@ -683,6 +717,18 @@ export class LorekComicReader extends LitElement {
     this.save(false);
   }
 
+  // renderPage is the image at url, made anew for each address so that it
+  // never shows the page before it, with a note until it is loaded.
+  private renderPage(url: string, onLoad?: (e: Event) => void) {
+    const done = (ok: boolean) => (e: Event) => {
+      if (this.loaded.get(url) !== ok) this.loaded = new Map(this.loaded).set(url, ok);
+      if (ok) onLoad?.(e);
+    };
+    const state = this.loaded.get(url);
+    return html`${state === true ? nothing : html`<div class="loading ${state === false ? "" : "busy"}">${state === false ? "這一頁載入失敗" : nothing}</div>`}
+      ${keyed(url, html`<img src=${url} alt="" decoding="async" draggable="false" @load=${done(true)} @error=${done(false)} />`)}`;
+  }
+
   private onImgLoad(i: number, e: Event) {
     const p = this.chapter!.pages[i]!;
     if (p.w && p.h) return;
@@ -810,7 +856,7 @@ export class LorekComicReader extends LitElement {
     return html`<div class="stage"
         @pointerdown=${this.onDown} @pointermove=${this.onMove} @pointerup=${this.onUp} @pointercancel=${this.onUp}
         @dblclick=${this.onDblClick} @wheel=${this.onWheel} @contextmenu=${(e: Event) => e.preventDefault()}>
-        ${c.pages.length ? html`<img src=${this.url(this.page)} alt="" decoding="async" draggable="false" />` : html`<div class="msg">這一章沒有頁面</div>`}
+        ${c.pages.length ? this.renderPage(this.url(this.page)) : html`<div class="msg">這一章沒有頁面</div>`}
       </div>
       ${this.renderProgress()} ${this.renderTop()} ${this.renderBottom()}`;
   }
@@ -822,7 +868,7 @@ export class LorekComicReader extends LitElement {
         ${c.pages.map((p, i) => {
           const size = p.w && p.h ? [p.w, p.h] : (this.sizes.get(i) ?? [3, 4]);
           return html`<div class="wt" data-i=${i} style=${`aspect-ratio:${size[0]} / ${size[1]}`}>
-            ${i >= a && i <= b ? html`<img src=${this.url(i)} alt="" decoding="async" @load=${(e: Event) => this.onImgLoad(i, e)} />` : nothing}
+            ${i >= a && i <= b ? this.renderPage(this.url(i), (e) => this.onImgLoad(i, e)) : nothing}
           </div>`;
         })}
         <div class="wt-end">
