@@ -378,7 +378,7 @@ export class LorekExplore extends LitElement {
 
   private get tab(): Tab {
     const t = this.query.get("tab");
-    return t === "browse" ? t : "library";
+    return t === "library" ? t : "browse";
   }
 
   private get mode(): BrowseMode {
@@ -620,9 +620,9 @@ export class LorekExplore extends LitElement {
 
   private renderControls() {
     const tab = this.tab;
-    const tabs: [Tab, string][] = [["library", "書庫"], ["browse", "來源"]];
+    const tabs: [Tab, string][] = [["browse", "來源"], ["library", "書庫"]];
     const tabSeg = html`<div class="seg">
-      ${tabs.map(([t, l]) => html`<button class=${tab === t ? "on" : ""} @click=${() => this.go({ tab: t === "library" ? "" : t, category: "" })}>${l}</button>`)}
+      ${tabs.map(([t, l]) => html`<button class=${tab === t ? "on" : ""} @click=${() => this.go({ tab: t === "browse" ? "" : t, category: "" })}>${l}</button>`)}
     </div>`;
     if (tab === "library") {
       return html`<div class="controls">${tabSeg}${this.hideLocalChip()}${this.pickChip()}</div>
