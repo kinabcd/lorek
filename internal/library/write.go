@@ -337,20 +337,30 @@ func (l *Library) SaveProgress(sid string, u ProgressUpdate) (*Series, error) {
 
 // SetFinished marks a unit read or unread.
 func (l *Library) SetFinished(sid, bid, uid string, finished bool) (*Series, error) {
+	return l.SetUnitsFinished(sid, bid, []string{uid}, finished)
+}
+
+// SetUnitsFinished marks units of book bid as read, or as not read: all of
+// them, or none when one is not there.
+func (l *Library) SetUnitsFinished(sid, bid string, uids []string, finished bool) (*Series, error) {
 	unlock := l.lock(sid)
 	defer unlock()
 	s, err := l.readSeries(sid)
 	if err != nil {
 		return nil, err
 	}
-	if b, unit := s.FindUnit(bid, uid); (b == nil || unit == nil) && !s.isOnlineChapter(bid, uid) {
-		return nil, ErrNotFound
+	for _, uid := range uids {
+		if b, unit := s.FindUnit(bid, uid); (b == nil || unit == nil) && !s.isOnlineChapter(bid, uid) {
+			return nil, ErrNotFound
+		}
 	}
 	p := Progress{}
 	if s.Progress != nil {
 		p = *s.Progress
 	}
-	p.setFinished(bid, uid, finished)
+	for _, uid := range uids {
+		p.setFinished(bid, uid, finished)
+	}
 	if err := l.writeProgress(sid, p); err != nil {
 		return nil, err
 	}

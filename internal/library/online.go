@@ -335,3 +335,56 @@ func isOnline(uid string) bool {
 	_, ok := OnlineChapter(uid)
 	return ok
 }
+
+// MapChapter makes unit uid of book bid stand for remote chapter ch, as if
+// it had been downloaded from there: the chapter's online unit goes, its
+// place in the manual order and its progress passing to uid, and the
+// chapter is no longer hidden. The chapters uid stood for before are
+// online again. With ch "", uid stands for no chapter any more.
+func (l *Library) MapChapter(sid, bid, uid, ch string) (*Series, error) {
+	unlock := l.lock(sid)
+	defer unlock()
+	s, err := l.readSeries(sid)
+	if err != nil {
+		return nil, err
+	}
+	b, u := s.FindUnit(bid, uid)
+	if u == nil || u.Mode == ModeOnline {
+		return nil, ErrNotFound
+	}
+	o := b.Origin
+	if o == nil {
+		return nil, invalid("book has no origin")
+	}
+	if ch != "" {
+		if !slices.ContainsFunc(o.Chapters, func(c OriginChapter) bool { return c.ID == ch }) {
+			return nil, invalid("線上來源沒有這一章")
+		}
+		if other, ok := s.OriginUnit(bid, ch); ok && other != uid {
+			_, ou := s.FindUnit(bid, other)
+			return nil, invalid("這一章已對應到「%s」", ou.Title)
+		}
+	}
+	m := metaForWrite(s)
+	n := *m.Origins[bid]
+	n.Units = maps.Clone(n.Units)
+	maps.DeleteFunc(n.Units, func(_, v string) bool { return v == uid })
+	next := &n
+	if ch != "" {
+		next = downloaded(next, ch, uid)
+	}
+	if len(next.Units) == 0 {
+		next.Units = nil
+	}
+	m.Origins = maps.Clone(m.Origins)
+	m.Origins[bid] = next
+	if ch != "" {
+		if err := l.adopt(sid, &m, s.Progress, bid, ch, uid); err != nil {
+			return nil, err
+		}
+	}
+	if err := l.writeMeta(sid, m); err != nil {
+		return nil, err
+	}
+	return l.done(sid)
+}

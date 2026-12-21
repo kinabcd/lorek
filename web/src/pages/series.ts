@@ -9,7 +9,7 @@ import { openBookForm } from "../components/book-form.ts";
 import { openRelink } from "../components/relink-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { onSeriesEvent } from "../events.ts";
-import { href, navigate } from "../router.ts";
+import { href, navigate, replaceURL } from "../router.ts";
 import { theme } from "../styles.ts";
 import { showError, toast } from "../toast.ts";
 import "../components/cover.ts";
@@ -45,9 +45,30 @@ export class LorekSeriesPage extends LitElement {
   @property()
   accessor sid = "";
 
+  // startManage opens the page in manage mode, as its address asks with
+  // ?manage: the mode is kept there, so that coming back from an editor
+  // finds it again.
+  @property({ type: Boolean })
+  accessor startManage = false;
+
   @state() accessor series: Series | null = null;
   @state() accessor error = "";
   @state() accessor manage = false;
+  // the unit being mapped to an online chapter of its book, picked next
+  @state() accessor mapping: { book: string; unit: string } | null = null;
+  // multi-select: the units picked, by pickKey, for the actions of the bar
+  @state() accessor selecting = false;
+  // while the books are put in order: their order so far, each shown by its
+  // heading alone, so that a long book can be dragged too
+  @state() accessor bookOrder: string[] | null = null;
+  @state() accessor picked = new Set<string>();
+  // a range being picked with the mouse held down: from anchor, picking or
+  // unpicking, over the units picked before
+  private drag: { anchor: string; on: boolean; before: Set<string> } | null = null;
+  // a touch on a unit, picked when lifted without scrolling
+  private touch: { key: string; x: number; y: number } | null = null;
+  // the unit picked last, from which a shift-click picks a range
+  private lastPick = "";
   // automatic update of the linked books, by book ID, and of the followed
   // online series, by followKey
   @state() accessor upds: Record<string, UpdateInfo> = {};
@@ -174,6 +195,10 @@ export class LorekSeriesPage extends LitElement {
         grid-template-columns: 1fr;
         min-height: 44px;
       }
+      /* as tall as a row with its buttons, also while they are not shown */
+      .manage .unit {
+        min-height: calc(28px + 2 * 10px + 1px);
+      }
       .unit {
         display: flex;
         align-items: center;
@@ -209,6 +234,45 @@ export class LorekSeriesPage extends LitElement {
       /* a chapter of the linked source not downloaded: read online */
       .unit.online {
         color: var(--c-muted);
+      }
+      /* while a unit is mapped, the units it cannot be mapped to; the
+         divider stays as it is */
+      .unit.off > * {
+        opacity: 0.4;
+      }
+      /* multi-select: a row is picked by a click, a range by dragging over
+         rows with the mouse held down */
+      /* books put in order show their headings alone */
+      .books.sorting .vol {
+        margin-top: 8px;
+      }
+      .books.sorting .vol-head {
+        border-bottom: 0;
+        flex-wrap: nowrap;
+      }
+      .unit.pick {
+        cursor: pointer;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .unit.pick.on {
+        background: color-mix(in srgb, var(--c-accent) 12%, transparent);
+      }
+      /* the checkbox sits where the grip was, in a box of its size */
+      .pick-box {
+        position: relative;
+        color: transparent;
+        cursor: pointer;
+      }
+      .pick-box input {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        pointer-events: none;
+      }
+      /* keeps the height of a row while its grip cannot be used */
+      .grip.idle {
+        visibility: hidden;
       }
       .unit.online.read {
         color: var(--c-faint);
@@ -262,16 +326,36 @@ export class LorekSeriesPage extends LitElement {
         display: flex;
         gap: 2px;
       }
+      /* manage mode: its actions in a bar at the bottom of the screen */
       .manage-bar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 20;
+        background: var(--c-surface);
+        border-top: 1px solid var(--c-border);
+        box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.12);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      .manage-bar .inner {
+        max-width: 1200px;
+        margin: 0 auto;
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
         align-items: center;
-        padding: 10px 14px;
-        margin-top: 20px;
-        border: 1px dashed var(--c-accent);
-        border-radius: 8px;
-        background: color-mix(in srgb, var(--c-accent) 6%, transparent);
+        padding: 10px 16px;
+      }
+      .manage-bar .hint {
+        font-size: 12px;
+      }
+      .manage-bar .count {
+        font-weight: 600;
+      }
+      /* room for the bar under the last book */
+      .wrap.manage {
+        padding-bottom: calc(160px + env(safe-area-inset-bottom));
       }
       .sortable-ghost {
         opacity: 0.35;
@@ -332,8 +416,15 @@ export class LorekSeriesPage extends LitElement {
           padding: 12px 14px;
           border-right: 0;
         }
-        .manage-bar {
+        .manage .unit {
+          min-height: calc(28px + 2 * 12px + 1px);
+        }
+        .manage-bar .inner {
           gap: 6px;
+          padding: 8px 12px;
+        }
+        .manage-bar .hint {
+          display: none;
         }
       }
     `,
@@ -366,14 +457,31 @@ export class LorekSeriesPage extends LitElement {
 
   override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("sid")) {
+      this.manage = this.startManage;
       this.series = null;
       this.error = "";
       this.load();
     }
+    if ((changed.has("sid") || changed.has("manage")) && !this.manage) {
+      this.mapping = null;
+      this.selecting = false;
+      this.bookOrder = null;
+    }
+    if (changed.has("selecting") && !this.selecting) this.picked = new Set();
+    if (changed.has("series") && this.picked.size) {
+      // Units no longer there are no longer picked.
+      const keys = new Set(this.pickKeys());
+      const kept = new Set([...this.picked].filter((k) => keys.has(k)));
+      if (kept.size !== this.picked.size) this.picked = kept;
+    }
   }
 
   override updated(changed: PropertyValues<this>): void {
-    if (changed.has("manage") || changed.has("gen") || changed.has("series")) this.setupSortables();
+    if (changed.has("manage") && this.sid) {
+      const h = href("series", this.sid) + (this.manage ? "?manage" : "");
+      if (location.hash !== h) replaceURL(h);
+    }
+    if (changed.has("manage") || changed.has("selecting") || changed.has("bookOrder") || changed.has("gen") || changed.has("series")) this.setupSortables();
   }
 
   private async load() {
@@ -418,6 +526,228 @@ export class LorekSeriesPage extends LitElement {
     } catch (e) {
       showError(e);
     }
+  }
+
+  // mappedTo lists the titles of the online chapters unit u stands for.
+  private mappedTo(b: Book, u: Unit): string[] {
+    const o = b.origin;
+    if (!o?.units) return [];
+    return Object.entries(o.units)
+      .filter(([, uid]) => uid === u.id)
+      .map(([ch]) => o.chapters?.find((c) => c.id === ch)?.title ?? ch);
+  }
+
+  // startMapping lets an online unit of b be picked for u to stand for.
+  private startMapping(b: Book, u: Unit) {
+    if (!b.units.some((x) => x.mode === "online")) {
+      toast("這一本沒有未下載的線上章");
+      return;
+    }
+    this.selecting = false;
+    this.mapping = { book: b.id, unit: u.id };
+  }
+
+  // ---- multi-select ----
+
+  private pickKey(b: Book, u: Unit): string {
+    return `${b.id}\n${u.id}`;
+  }
+
+  // pickKeys are the keys of the units in the order shown.
+  private pickKeys(): string[] {
+    return (this.series?.books ?? []).flatMap((b) => b.units.map((u) => this.pickKey(b, u)));
+  }
+
+  // pickedUnits are the units picked, by book, in the order shown.
+  private pickedUnits(): { book: Book; units: Unit[] }[] {
+    return (this.series?.books ?? [])
+      .map((book) => ({ book, units: book.units.filter((u) => this.picked.has(this.pickKey(book, u))) }))
+      .filter((g) => g.units.length);
+  }
+
+  private toggleSelecting = () => {
+    this.mapping = null;
+    this.selecting = !this.selecting;
+  };
+
+  // setRange picks, or unpicks, the units from key a to key b over base.
+  private setRange(base: Set<string>, a: string, b: string, on: boolean) {
+    const keys = this.pickKeys();
+    let i = keys.indexOf(a);
+    let j = keys.indexOf(b);
+    if (i < 0 || j < 0) return;
+    if (i > j) [i, j] = [j, i];
+    const next = new Set(base);
+    for (const k of keys.slice(i, j + 1)) {
+      if (on) next.add(k);
+      else next.delete(k);
+    }
+    this.picked = next;
+  }
+
+  private onPickDown(e: PointerEvent, key: string) {
+    if (e.button !== 0) return;
+    if (e.pointerType !== "mouse") {
+      this.touch = { key, x: e.clientX, y: e.clientY };
+      return;
+    }
+    e.preventDefault();
+    if (e.shiftKey && this.lastPick) {
+      this.setRange(this.picked, this.lastPick, key, true);
+      this.lastPick = key;
+      return;
+    }
+    const on = !this.picked.has(key);
+    this.drag = { anchor: key, on, before: new Set(this.picked) };
+    this.setRange(this.drag.before, key, key, on);
+    this.lastPick = key;
+    addEventListener("pointerup", () => (this.drag = null), { once: true });
+  }
+
+  private onPickEnter(e: PointerEvent, key: string) {
+    const d = this.drag;
+    if (!d || !(e.buttons & 1)) return;
+    this.setRange(d.before, d.anchor, key, d.on);
+  }
+
+  private onPickUp(e: PointerEvent, key: string) {
+    const t = this.touch;
+    this.touch = null;
+    if (!t || t.key !== key || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return;
+    const next = new Set(this.picked);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    this.picked = next;
+    this.lastPick = key;
+  }
+
+  private pickAll(on: boolean) {
+    this.picked = on ? new Set(this.pickKeys()) : new Set();
+  }
+
+  private async finishPicked(finished: boolean) {
+    const groups = this.pickedUnits();
+    await this.run(async () => {
+      let s: Series | undefined;
+      for (const g of groups) {
+        s = await api.setUnitsFinished(this.sid, g.book.id, g.units.map((u) => u.id), finished);
+      }
+      return s;
+    });
+  }
+
+  // downloadPicked queues the online units picked, one download for each
+  // remote series.
+  private async downloadPicked() {
+    const by = new Map<string, { source: string; id: string; chapters: string[] }>();
+    for (const g of this.pickedUnits()) {
+      const o = g.book.origin;
+      if (!o) continue;
+      const k = `${o.source}\n${o.id}`;
+      const e = by.get(k) ?? { source: o.source, id: o.id, chapters: [] };
+      e.chapters.push(...g.units.filter((u) => u.mode === "online").map((u) => this.chapterOf(u)));
+      by.set(k, e);
+    }
+    let n = 0;
+    try {
+      for (const e of by.values()) {
+        if (!e.chapters.length) continue;
+        await api.startDownload(e.source, e.id, e.chapters);
+        n += e.chapters.length;
+      }
+      toast(`已加入下載佇列：${n} 章`);
+      this.picked = new Set();
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  private async hidePicked() {
+    const groups = this.pickedUnits()
+      .map((g) => ({ book: g.book, chapters: g.units.filter((u) => u.mode === "online").map((u) => this.chapterOf(u)) }))
+      .filter((g) => g.chapters.length);
+    const n = groups.reduce((n, g) => n + g.chapters.length, 0);
+    await this.run(async () => {
+      let s: Series | undefined;
+      for (const g of groups) s = await api.setHidden(this.sid, g.book.id, g.chapters, true);
+      toast(`已隱藏 ${n} 章`);
+      return s;
+    });
+  }
+
+  private async deletePicked() {
+    const groups = this.pickedUnits()
+      .map((g) => ({ book: g.book, units: g.units.filter((u) => u.mode !== "online") }))
+      .filter((g) => g.units.length);
+    const n = groups.reduce((n, g) => n + g.units.length, 0);
+    const msg = `選取的 ${n} 個單元會被刪除，無法復原。`;
+    const opts = { ok: "刪除", danger: true };
+    // Units downloaded from the linked source can be hidden there too.
+    const linked = groups.some((g) => g.units.some((u) => this.mappedTo(g.book, u).length));
+    let hide = false;
+    if (linked) {
+      const r = await confirmCheckDialog(`刪除 ${n} 個單元？`, msg, { label: "同時隱藏線上章節（不再列出，也不會自動下載）", checked: false }, opts);
+      if (!r) return;
+      hide = r.checked;
+    } else if (!(await confirmDialog(`刪除 ${n} 個單元？`, msg, opts))) {
+      return;
+    }
+    await this.run(async () => {
+      let s: Series | undefined;
+      for (const g of groups) {
+        for (const u of g.units) s = await api.deleteUnit(kindOf(g.book), this.sid, g.book.id, u.id, hide);
+      }
+      return s;
+    });
+  }
+
+  // renderManageBar is the bar at the bottom of the screen in manage mode,
+  // with the actions of what is being done: putting the books in order,
+  // mapping a unit, picking units, or else the actions of the series.
+  private renderManageBar(s: Series) {
+    let body;
+    if (this.bookOrder) {
+      body = html`<b>調整本的順序</b>
+        <span class="muted hint">拖曳 ⠿ 或按 ↑ ↓</span>
+        <div class="grow"></div>
+        <button class="btn sm" @click=${() => (this.bookOrder = null)}>取消</button>
+        <button class="btn sm primary" @click=${this.saveBookOrder}>完成</button>`;
+    } else if (this.mapping) {
+      body = html`<b>對應線上章</b>
+        <span class="muted hint">在要對應的 ☁ 線上章按「對應」</span>
+        <div class="grow"></div>
+        <button class="btn sm" @click=${() => (this.mapping = null)}>取消</button>`;
+    } else if (this.selecting) {
+      body = this.renderPickBar();
+    } else {
+      body = html`<b>管理模式</b>${this.renderManageButtons(s)}
+        <div class="grow"></div>
+        <button class="btn sm primary" @click=${() => (this.manage = false)}>完成管理</button>`;
+    }
+    return html`<div class="manage-bar"><div class="inner">${body}</div></div>`;
+  }
+
+  private renderPickBar() {
+    const groups = this.pickedUnits();
+    const all = groups.flatMap((g) => g.units);
+    const online = all.filter((u) => u.mode === "online").length;
+    const files = all.length - online;
+    const busy = this.busy;
+    return html`<span class="count">已選 ${all.length} 章</span>
+      <button class="btn sm" @click=${() => this.pickAll(all.length < this.pickKeys().length)}>${all.length < this.pickKeys().length ? "全選" : "全不選"}</button>
+      <span class="muted hint">拖過多章可圈選，Shift＋點選選取範圍</span>
+      <div class="grow"></div>
+      <button class="btn sm" ?disabled=${busy || !all.length} @click=${() => this.finishPicked(true)}>已讀</button>
+      <button class="btn sm" ?disabled=${busy || !all.length} @click=${() => this.finishPicked(false)}>未讀</button>
+      <button class="btn sm" ?disabled=${busy || !online} @click=${this.downloadPicked}>下載${online ? ` ${online}` : ""}</button>
+      <button class="btn sm" ?disabled=${busy || !online} @click=${this.hidePicked}>隱藏${online ? ` ${online}` : ""}</button>
+      <button class="btn sm danger" ?disabled=${busy || !files} @click=${this.deletePicked}>刪除${files ? ` ${files}` : ""}</button>
+      <button class="btn sm primary" @click=${this.toggleSelecting}>完成</button>`;
+  }
+
+  private async mapChapter(b: Book, u: Unit, chapter: string) {
+    await this.run(() => api.mapChapter(this.sid, b.id, u.id, chapter));
+    this.mapping = null;
   }
 
   private async setHidden(b: Book, chapter: string, title: string, hidden: boolean) {
@@ -635,10 +965,23 @@ export class LorekSeriesPage extends LitElement {
     if (!this.manage || !this.series) return;
     const root = this.renderRoot;
     const common = { animation: 150, delay: 150, delayOnTouchOnly: true };
-    const books = root.querySelector<HTMLElement>(".books");
-    if (books && this.series.books.length > 1) {
-      this.sortables.push(Sortable.create(books, { ...common, handle: ".bgrip", draggable: ".vol", onEnd: () => this.onDrop() }));
+    const books = root.querySelector<HTMLElement>(".books.sorting");
+    if (books) {
+      this.sortables.push(
+        Sortable.create(books, {
+          ...common,
+          handle: ".bgrip",
+          draggable: ".vol",
+          // The DOM Sortable rearranged is read, then made anew by Lit.
+          onEnd: () => {
+            this.bookOrder = [...books.querySelectorAll<HTMLElement>(".vol")].map((v) => v.dataset["book"]!);
+            this.gen++;
+          },
+        }),
+      );
+      return;
     }
+    if (this.selecting) return;
     for (const el of root.querySelectorAll<HTMLElement>(".units")) {
       this.sortables.push(
         Sortable.create(el, {
@@ -659,13 +1002,7 @@ export class LorekSeriesPage extends LitElement {
   // re-creates the list (gen) so Lit owns the DOM again.
   private async onDrop(e?: SortableEvent) {
     const s = this.series!;
-    const root = this.renderRoot;
-    const order = { books: [] as string[], units: {} as Record<string, string[]> };
-    for (const vol of root.querySelectorAll<HTMLElement>(".books > .vol")) {
-      const bid = vol.dataset["book"]!;
-      order.books.push(bid);
-      order.units[bid] = [...vol.querySelectorAll<HTMLElement>(".unit")].map((u) => u.dataset["unit"]!);
-    }
+    const order = this.pageOrder();
     const from = (e?.from as HTMLElement | undefined)?.dataset["book"];
     const to = (e?.to as HTMLElement | undefined)?.dataset["book"];
     const uid = (e?.item as HTMLElement | undefined)?.dataset["unit"];
@@ -682,6 +1019,71 @@ export class LorekSeriesPage extends LitElement {
     });
   }
 
+  // pageOrder is the order of the books and units as the page shows them.
+  private pageOrder() {
+    const order = { books: [] as string[], units: {} as Record<string, string[]> };
+    for (const vol of this.renderRoot.querySelectorAll<HTMLElement>(".books > .vol")) {
+      const bid = vol.dataset["book"]!;
+      order.books.push(bid);
+      order.units[bid] = [...vol.querySelectorAll<HTMLElement>(".unit")].map((u) => u.dataset["unit"]!);
+    }
+    return order;
+  }
+
+  // sortBooks shows the books by their headings alone, to be put in order:
+  // a book taller than the screen cannot be dragged among the others.
+  private sortBooks = () => {
+    this.mapping = null;
+    this.selecting = false;
+    this.bookOrder = this.series!.books.map((b) => b.id);
+  };
+
+  private moveBook(i: number, by: -1 | 1) {
+    const list = [...this.bookOrder!];
+    const j = i + by;
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j]!, list[i]!];
+    this.bookOrder = list;
+  }
+
+  // saveBookOrder keeps the order the books were put in; the units keep
+  // theirs.
+  private saveBookOrder = async () => {
+    const s = this.series!;
+    const books = this.bookOrder!;
+    this.bookOrder = null;
+    if (books.every((b, i) => b === s.books[i]?.id)) return;
+    const units = Object.fromEntries(s.books.map((b) => [b.id, b.units.map((u) => u.id)]));
+    await this.run(() => api.saveOrder(s.id, { books, units }));
+  };
+
+  private renderManageButtons(s: Series) {
+    return html`<button class="btn sm" @click=${this.addBook}>＋ 新增本</button>
+      ${s.books.length > 1 ? html`<button class="btn sm" @click=${this.sortBooks}>調整本的順序</button>` : ""}
+      ${s.books.some((b) => b.units.length)
+        ? html`<button class="btn sm" @click=${this.toggleSelecting}>選取</button>`
+        : ""}
+      <span class="muted hint">拖曳 ⠿ 調整章節順序，可拖到其他本</span>`;
+  }
+
+  private renderBookOrder(s: Series, order: string[]) {
+    return html`<div class="books sorting">
+      ${order.map((id, i) => {
+        const b = s.books.find((x) => x.id === id);
+        if (!b) return nothing;
+        return html`<div class="card vol" data-book=${id}>
+          <div class="vol-head">
+            <span class="bgrip" title="拖曳排序">⠿</span>
+            <h3>${id === "-" ? html`-<span class="muted" style="font-weight:400">（未命名）</span>` : b.title}</h3>
+            <span class="muted">${b.units.length} ${unitWord(kindOf(b))}</span>
+            <button class="btn sm ghost" title="上移" ?disabled=${i === 0} @click=${() => this.moveBook(i, -1)}>↑</button>
+            <button class="btn sm ghost" title="下移" ?disabled=${i === order.length - 1} @click=${() => this.moveBook(i, 1)}>↓</button>
+          </div>
+        </div>`;
+      })}
+    </div>`;
+  }
+
   // ---- actions ----
 
   private async edit() {
@@ -691,23 +1093,7 @@ export class LorekSeriesPage extends LitElement {
     else this.series = s;
   }
 
-  private async deleteSeries() {
-    const s = this.series!;
-    const ok = await confirmDialog(`刪除系列「${s.name}」？`, "整個資料夾（包含所有內容與閱讀進度）都會刪除，無法復原。", {
-      ok: "刪除",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      this.busy = true;
-      await api.deleteSeries(s.id);
-      navigate();
-    } catch (e) {
-      showError(e);
-    } finally {
-      this.busy = false;
-    }
-  }
+
 
   private async addBook() {
     const s = await openBookForm(this.series!);
@@ -831,6 +1217,11 @@ export class LorekSeriesPage extends LitElement {
       { label: kindOf(b) === "comic" ? "編輯頁面" : "編輯內容", run: () => (location.hash = this.editHref(b, u)) },
       { label: "改名", run: () => this.renameUnit(b, u) },
       ...(this.sameKind(b) > 1 ? [{ label: "移到其他本", run: () => this.moveUnit(b, u) }] : []),
+      ...(!b.origin
+        ? []
+        : this.mappedTo(b, u).length
+          ? [{ label: "取消對應", run: () => this.mapChapter(b, u, "") }]
+          : [{ label: "對應線上章", run: () => this.startMapping(b, u) }]),
       { label: "刪除", danger: true, run: () => this.deleteUnit(b, u) },
     ]);
   }
@@ -869,6 +1260,39 @@ export class LorekSeriesPage extends LitElement {
         ${cloud}<span class="t">${cur ? "▶ " : ""}${u.title}</span>${u.finished ? "✓" : extra}
       </a>`;
     }
+    if (this.selecting) {
+      const key = this.pickKey(b, u);
+      const on = this.picked.has(key);
+      const mode = online ? "未下載" : u.mode === "cbz" ? "cbz" : u.mode === "dir" ? "資料夾" : "";
+      return html`<div class="${cls} pick ${on ? "on" : ""}" data-unit=${u.id}
+          @pointerdown=${(e: PointerEvent) => this.onPickDown(e, key)}
+          @pointerenter=${(e: PointerEvent) => this.onPickEnter(e, key)}
+          @pointerup=${(e: PointerEvent) => this.onPickUp(e, key)}
+          @pointercancel=${() => (this.touch = null)}>
+        <span class="grip pick-box">⠿<input type="checkbox" tabindex="-1" .checked=${on} /></span>
+        ${cloud}<span class="t" title=${u.title}>${u.title} <small>${[mode, u.finished ? "已讀" : ""].filter(Boolean).join("・")}</small></span>
+      </div>`;
+    }
+    const mp = this.mapping;
+    if (mp) {
+      const idle = html`<span class="grip idle">⠿</span>`;
+      if (mp.book === b.id && mp.unit === u.id) {
+        return html`<div class=${cls} data-unit=${u.id}>
+          ${idle}<span class="t" title=${u.title}>${u.title} <small>選擇要對應的線上章</small></span>
+          <button class="btn sm" @click=${() => (this.mapping = null)}>取消</button>
+        </div>`;
+      }
+      if (online && mp.book === b.id) {
+        const self = b.units.find((x) => x.id === mp.unit);
+        return html`<div class=${cls} data-unit=${u.id} data-online="1">
+          ${idle}${cloud}<span class="t" title=${u.title}>${u.title}</span>
+          <button class="btn sm primary" @click=${() => self && this.mapChapter(b, self, this.chapterOf(u))}>對應</button>
+        </div>`;
+      }
+      return html`<div class="${cls} off" data-unit=${u.id} ?data-online=${online}>
+        ${idle}${cloud}<span class="t" title=${u.title}>${u.title}</span>
+      </div>`;
+    }
     if (online) {
       return html`<div class=${cls} data-unit=${u.id} data-online="1">
         <span class="grip" title="拖曳排序（只能在這一本裡移動）">⠿</span>
@@ -882,15 +1306,22 @@ export class LorekSeriesPage extends LitElement {
       </div>`;
     }
     const mode = u.mode === "cbz" ? "cbz" : u.mode === "dir" ? "資料夾" : "";
+    const mapped = this.mappedTo(b, u);
+    const note = [mode, mapped.length ? `對應：${mapped.join("、")}` : "", u.finished ? "已讀" : extra];
     return html`<div class=${cls} data-unit=${u.id}>
       <span class="grip" title="拖曳排序">⠿</span>
-      <span class="t" title=${u.title}>${u.title} <small>${[mode, u.finished ? "已讀" : extra].filter(Boolean).join("・")}</small></span>
+      <span class="t" title=${u.title}>${u.title} <small>${note.filter(Boolean).join("・")}</small></span>
       <button class="btn sm ghost m-only" @click=${() => this.unitMenu(b, u)}>⋯</button>
       <span class="ops d-only">
         <button class="btn sm ghost" @click=${() => this.toggleFinished(b, u)}>${u.finished ? "未讀" : "已讀"}</button>
         <a class="btn sm ghost" href=${this.editHref(b, u)}>${kindOf(b) === "comic" ? "編輯頁面" : "編輯"}</a>
         <button class="btn sm ghost" @click=${() => this.renameUnit(b, u)}>改名</button>
         ${this.sameKind(b) > 1 ? html`<button class="btn sm ghost" @click=${() => this.moveUnit(b, u)}>移動</button>` : ""}
+        ${!b.origin
+          ? ""
+          : mapped.length
+            ? html`<button class="btn sm ghost" @click=${() => this.mapChapter(b, u, "")}>取消對應</button>`
+            : html`<button class="btn sm ghost" @click=${() => this.startMapping(b, u)}>對應</button>`}
         <button class="btn sm ghost danger" @click=${() => this.deleteUnit(b, u)}>刪除</button>
       </span>
     </div>`;
@@ -927,7 +1358,6 @@ export class LorekSeriesPage extends LitElement {
     const m = this.manage;
     return html`<div class="card vol" data-book=${b.id}>
       <div class="vol-head">
-        ${m && s.books.length > 1 ? html`<span class="bgrip" title="拖曳排序">⠿</span>` : ""}
         ${single && s.books.length === 1
           ? m
             ? html`<h3 class="muted" style="font-weight:400">（單本系列，本名為 <code>-</code>）</h3>`
@@ -1003,12 +1433,8 @@ export class LorekSeriesPage extends LitElement {
           <div class="info">
             <div class="dhead">
               <h1 class="grow">${s.name}</h1>
-              <button class="btn" @click=${this.edit}>✎<span class="d-only">&nbsp;編輯</span></button>
-              ${s.type
-                ? html`<button class="btn ${m ? "primary" : ""}" @click=${() => (this.manage = !m)}>
-                    ${m ? html`✓<span class="d-only">&nbsp;完成管理</span>` : html`☰<span class="d-only">&nbsp;管理</span>`}
-                  </button>`
-                : ""}
+              ${m ? html`<button class="btn" @click=${this.edit}>✎<span class="d-only">&nbsp;編輯</span></button>` : ""}
+              <button class="btn ${m ? "primary" : ""}" @click=${() => (this.manage = !m)}>☰<span class="d-only">&nbsp;管理</span></button>
             </div>
             <dl class="kv">
               ${s.authors.length ? html`<dt>作者</dt><dd>${s.authors.map((a) => html`<span class="chip">${a}</span>`)}</dd>` : ""}
@@ -1044,20 +1470,15 @@ export class LorekSeriesPage extends LitElement {
             ${this.renderActions(s)}
           </div>
         </div>
-        ${m
-          ? html`<div class="manage-bar">
-              <b>管理模式</b>
-              <button class="btn sm" @click=${this.addBook}>＋ 新增本</button>
-              <span class="muted d-only" style="font-size:12px">拖曳 ⠿ 調整順序，可拖到其他本</span>
-              <div class="grow"></div>
-              <button class="btn sm danger" @click=${this.deleteSeries}>刪除系列</button>
-            </div>`
-          : ""}
         ${!s.type ? html`<div class="empty">這個資料夾裡還沒有內容。</div>` : ""}
         ${s.type && !s.books.length && s.follows[0]
           ? html`<div class="empty">還沒有下載任何章節。到 <a class="link" href=${href("remote", s.follows[0].source, "series", s.follows[0].id)}>線上作品頁</a> 挑選章節下載後，該卷就會出現在這裡。</div>`
           : ""}
-        ${keyed(this.gen, html`<div class="books">${s.books.map((b) => this.renderBook(s, b))}</div>`)}
+        ${keyed(
+          this.gen,
+          m && this.bookOrder ? this.renderBookOrder(s, this.bookOrder) : html`<div class="books">${s.books.map((b) => this.renderBook(s, b))}</div>`,
+        )}
+        ${m ? this.renderManageBar(s) : ""}
       </div>`;
   }
 }

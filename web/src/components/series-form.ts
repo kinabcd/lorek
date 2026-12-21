@@ -2,11 +2,12 @@ import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { CountItem, Direction, EditableMeta, Kind, Series, SeriesKind, Status, ViewMode } from "../api.ts";
+import { navigate } from "../router.ts";
 import { theme } from "../styles.ts";
 import { showError } from "../toast.ts";
 import type { LorekTagsInput } from "./tags-input.ts";
 import "./cover.ts";
-import "./dialog.ts";
+import { confirmDialog } from "./dialog.ts";
 import "./tags-input.ts";
 
 // encodeName mirrors library.EncodeName (spec §2.3) for the folder preview.
@@ -166,6 +167,27 @@ export class LorekSeriesForm extends LitElement {
     }
   }
 
+  // deleteSeries deletes the series being edited, after asking, and goes
+  // back to the bookshelf.
+  private async deleteSeries() {
+    const s = this.series!;
+    const ok = await confirmDialog(`刪除系列「${s.name}」？`, "整個資料夾（包含所有內容與閱讀進度）都會刪除，無法復原。", {
+      ok: "刪除",
+      danger: true,
+    });
+    if (!ok) return;
+    this.busy = true;
+    try {
+      await api.deleteSeries(s.id);
+      this.onDone(null);
+      navigate();
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.busy = false;
+    }
+  }
+
   private async uploadCover(e: Event) {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -290,6 +312,9 @@ export class LorekSeriesForm extends LitElement {
               : ""}`
         : ""}
       ${this.error ? html`<div class="error">${this.error}</div>` : ""}
+      ${s
+        ? html`<button slot="footer" class="btn danger" style="margin-right:auto" ?disabled=${this.busy} @click=${this.deleteSeries}>刪除系列</button>`
+        : ""}
       <button slot="footer" class="btn" @click=${() => this.onDone(null)}>取消</button>
       <button slot="footer" class="btn primary" ?disabled=${this.busy} @click=${this.save}>${s ? "儲存" : "建立"}</button>
     </lorek-dialog>`;

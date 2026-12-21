@@ -311,8 +311,26 @@ func (s *Server) putHidden(w http.ResponseWriter, r *http.Request) {
 	s.respondSeries(w)(s.lib.SetHidden(ls.ID, b.ID, req.Chapters, req.Hidden))
 }
 
+// putMapping makes a unit of a linked book stand for a remote chapter, as
+// if downloaded from there, or with chapter "" for none.
+func (s *Server) putMapping(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Unit    string `json:"unit"`
+		Chapter string `json:"chapter"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	ls, b, ok := s.originBook(w, r)
+	if !ok {
+		return
+	}
+	s.respondSeries(w)(s.lib.MapChapter(ls.ID, b.ID, req.Unit, req.Chapter))
+}
+
 func (s *Server) onlineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/series/{sid}/books/{bid}/hidden", s.putHidden)
+	mux.HandleFunc("PUT /api/series/{sid}/books/{bid}/mapping", s.putMapping)
 	mux.HandleFunc("GET /api/history", s.getHistory)
 	mux.HandleFunc("DELETE /api/history", s.clearHistory)
 }

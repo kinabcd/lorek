@@ -332,11 +332,16 @@ func (s *Server) putProgress(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putFinished(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Book string `json:"book"`
-		// Unit is left out to mark the whole book.
-		Unit     string `json:"unit"`
-		Finished bool   `json:"finished"`
+		// Unit and Units are left out to mark the whole book.
+		Unit     string   `json:"unit"`
+		Units    []string `json:"units"`
+		Finished bool     `json:"finished"`
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if len(req.Units) > 0 {
+		s.respondSeries(w)(s.lib.SetUnitsFinished(r.PathValue("sid"), req.Book, req.Units, req.Finished))
 		return
 	}
 	if req.Unit == "" {

@@ -382,7 +382,8 @@ export class LorekPageEditor extends LitElement {
   }
 
   override render() {
-    const back = href("series", this.sid);
+    // Pages are edited from manage mode: back is to it.
+    const back = href("series", this.sid) + "?manage";
     const crumbs: Crumb[] = [
       { label: "書架", href: "#/" },
       { label: this.seriesName || this.sid, href: back },

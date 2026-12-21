@@ -140,7 +140,7 @@ export class LorekApp extends LitElement {
       case "history":
         return html`<lorek-history></lorek-history>`;
       case "series":
-        if (p1) return html`<lorek-series-page .sid=${p1}></lorek-series-page>`;
+        if (p1) return html`<lorek-series-page .sid=${p1} .startManage=${q.has("manage")}></lorek-series-page>`;
         break;
       case "read":
         if (p1 === "novel" && p2 && p3 && p4) return html`<lorek-novel-reader .sid=${p2} .bid=${p3} .uid=${p4}></lorek-novel-reader>`;

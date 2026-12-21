@@ -358,6 +358,9 @@ export function sendProgress(sid: string, p: ProgressUpdate): void {
 
 export const setFinished = (sid: string, book: string, unit: string, finished: boolean) =>
   json<Series>("PUT", `/api/series/${path(sid)}/finished`, { book, unit, finished });
+// setUnitsFinished marks units of a book as read, or as not read.
+export const setUnitsFinished = (sid: string, book: string, units: string[], finished: boolean) =>
+  json<Series>("PUT", `/api/series/${path(sid)}/finished`, { book, units, finished });
 // setBookFinished marks every unit of a book as read, or as not read.
 export const setBookFinished = (sid: string, book: string, finished: boolean) =>
   json<Series>("PUT", `/api/series/${path(sid)}/finished`, { book, finished });
@@ -695,6 +698,11 @@ export const unlinkBook = (sid: string, bid: string) => json<Series>("DELETE", `
 // setHidden hides remote chapters from a linked book, or shows them again.
 export const setHidden = (sid: string, bid: string, chapters: string[], hidden: boolean) =>
   json<Series>("PUT", `${bpath(sid, bid)}/hidden`, { chapters, hidden });
+
+// mapChapter makes unit uid of a linked book stand for remote chapter, as
+// if downloaded from there; chapter "" makes it stand for none.
+export const mapChapter = (sid: string, bid: string, unit: string, chapter: string) =>
+  json<Series>("PUT", `${bpath(sid, bid)}/mapping`, { unit, chapter });
 
 export const checkAllUpdates = () => json<void>("POST", "/api/updates");
 

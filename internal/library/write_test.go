@@ -459,3 +459,22 @@ func TestWatch(t *testing.T) {
 	}
 	wait(Event{"外部系列", "delete"}, Event{"改名系列", "create"})
 }
+
+// Several units are marked at once, or none when one is not there.
+func TestSetUnitsFinished(t *testing.T) {
+	_, l := sampleLibrary(t)
+	s, err := l.SetUnitsFinished("範例小說", "第一卷", []string{"第1章.md", "第10章.md"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := s.Progress; !p.isFinished("第一卷", "第1章.md") || !p.isFinished("第一卷", "第10章.md") || p.isFinished("第一卷", "第2章.md") {
+		t.Fatalf("finished %+v", p.Finished)
+	}
+	if _, err := l.SetUnitsFinished("範例小說", "第一卷", []string{"第2章.md", "nope.md"}, true); err == nil {
+		t.Fatal("marked a unit not there")
+	}
+	s, _ = l.Series("範例小說")
+	if s.Progress.isFinished("第一卷", "第2章.md") {
+		t.Fatal("marked part of a failed request")
+	}
+}
