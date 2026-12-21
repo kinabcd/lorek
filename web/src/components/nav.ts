@@ -1,6 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { goBack } from "../router.ts";
+import { backTo, goBack } from "../router.ts";
 import { dialogOpen } from "./dialog.ts";
 import { theme } from "../styles.ts";
 
@@ -38,7 +38,7 @@ export class LorekNav extends LitElement {
     // the home icon stands before the first crumb
     const up = this.crumbs.findLast((c) => c.href)?.href ?? "#/";
     e.preventDefault();
-    location.hash = up;
+    if (!backTo(up)) location.hash = up;
   };
 
   static override styles = [
@@ -107,6 +107,13 @@ export class LorekNav extends LitElement {
     `,
   ];
 
+  // follow goes back to the page of a crumb when it is the one before,
+  // rather than opening it again at the top.
+  private follow(e: MouseEvent, to: string) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (backTo(to)) e.preventDefault();
+  }
+
   override render() {
     const root = this.crumbs.length === 0;
     return html`${root
@@ -117,7 +124,7 @@ export class LorekNav extends LitElement {
         ? ""
         : html`<nav class="crumbs d-only">
             ${this.crumbs.map(
-              (c, i) => html`${i ? html`<span class="sep">›</span>` : ""}${c.href ? html`<a href=${c.href}>${c.label}</a>` : html`<span class="cur">${c.label}</span>`}`,
+              (c, i) => html`${i ? html`<span class="sep">›</span>` : ""}${c.href ? html`<a href=${c.href} @click=${(e: MouseEvent) => this.follow(e, c.href!)}>${c.label}</a>` : html`<span class="cur">${c.label}</span>`}`,
             )}
           </nav>`}`;
   }

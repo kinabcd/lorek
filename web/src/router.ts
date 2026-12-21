@@ -42,23 +42,31 @@ export function navigate(...parts: string[]): void {
 // earlier entry of this app to go to.
 //
 // Each entry also gets a key of its own, under which its scroll position is
-// kept when it is left, to be restored on coming back to it.
+// kept when it is left, to be restored on coming back to it, and the address
+// of the entry before it, so that a link there goes back instead (backTo).
 let depth = 0;
 let key = "";
 let initialized = false;
 let replacing = false;
+// the address of the current entry, and of the one before it if known
+let here = "";
+let prev = "";
 
 interface EntryState {
   lorekDepth?: unknown;
   lorekKey?: unknown;
+  lorekPrev?: unknown;
 }
 
 // trackHistory records the entry now current. It reports whether the entry
 // was seen before: reached with back or forward, or reloaded.
 export function trackHistory(): boolean {
   const st = history.state as EntryState | null;
+  const left = here;
+  here = location.hash;
   if (typeof st?.lorekDepth === "number") {
     depth = st.lorekDepth;
+    prev = typeof st.lorekPrev === "string" ? st.lorekPrev : "";
     if (typeof st.lorekKey === "string") {
       key = st.lorekKey;
       return true;
@@ -67,12 +75,34 @@ export function trackHistory(): boolean {
     history.replaceState({ ...st, lorekKey: key }, "");
     return true;
   }
-  if (initialized && !replacing) depth += 1;
+  // A replaced entry keeps the one before it.
+  if (initialized && !replacing) {
+    depth += 1;
+    prev = left;
+  }
   replacing = false;
   initialized = true;
   key = newKey();
-  history.replaceState({ ...(st as object | null), lorekDepth: depth, lorekKey: key }, "");
+  history.replaceState({ ...(st as object | null), lorekDepth: depth, lorekKey: key, lorekPrev: prev }, "");
   return false;
+}
+
+// backTo goes back when hash is the page of the entry before this one, so
+// that it is found as it was left, scrolled where it was; it reports
+// whether it did. The query is not compared: it holds what the page keeps
+// in its address, such as its mode.
+export function backTo(hash: string): boolean {
+  const page = (h: string) => {
+    const path = h.replace(/\?.*$/, "");
+    try {
+      return decodeURIComponent(path);
+    } catch {
+      return path;
+    }
+  };
+  if (depth === 0 || !prev || page(hash) !== page(prev)) return false;
+  history.back();
+  return true;
 }
 
 function newKey(): string {
@@ -133,4 +163,5 @@ export function replaceRoute(hash: string): void {
 // keeping its history depth.
 export function replaceURL(hash: string): void {
   history.replaceState(history.state, "", hash);
+  here = location.hash;
 }

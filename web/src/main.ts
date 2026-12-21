@@ -93,12 +93,18 @@ export class LorekApp extends LitElement {
   // few seconds pass.
   private restoreScroll(y: number) {
     this.stopRestore?.();
-    const cancel = ["wheel", "touchstart", "keydown", "pointerdown"];
+    const cancel = ["wheel", "touchstart", "pointerdown"];
     const ro = new ResizeObserver(() => attempt());
+    // Only keys that scroll stop it: the key that went back, such as the
+    // "c" of lorek-nav, may still repeat.
+    const onKey = (e: KeyboardEvent) => {
+      if (scrollKeys.has(e.key)) stop();
+    };
     const stop = () => {
       ro.disconnect();
       clearTimeout(timer);
       for (const ev of cancel) window.removeEventListener(ev, stop);
+      window.removeEventListener("keydown", onKey);
       if (this.stopRestore === stop) this.stopRestore = undefined;
     };
     const attempt = () => {
@@ -108,6 +114,7 @@ export class LorekApp extends LitElement {
     };
     const timer = window.setTimeout(stop, 5000);
     for (const ev of cancel) window.addEventListener(ev, stop, { passive: true });
+    window.addEventListener("keydown", onKey, { passive: true });
     this.stopRestore = stop;
     this.updateComplete.then(() => {
       if (this.stopRestore !== stop) return;
@@ -156,6 +163,9 @@ export class LorekApp extends LitElement {
     return html`<div class="missing">找不到這個頁面。<br /><br /><a href="#/">回書架</a></div>`;
   }
 }
+
+// scrollKeys are the keys that scroll the page.
+const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 // ownsScroll tells the readers, which put back the reading position
 // themselves.
