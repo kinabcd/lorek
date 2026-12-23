@@ -100,6 +100,7 @@ Lorek 的線上來源由「來源外掛」提供。外掛是一個獨立的程�
 - `text` 欄位可以加 `"suggest": true`：使用者輸入時，網頁用 `suggest` 向外掛要建議的值（見 4.8）。
 - 所有設定值都是字串；選填欄位沒填時不會出現在 `settings` 裡。
 - `features`（選填）列出外掛支援的選用方法：`suggest`、`fields`（見 4.8）。
+- `secrets`（選填）列出 `fields` 可能回傳的 `password` 欄位的 `key`，例如 `["login"]`。Lorek 會隱藏這些值（見 4.8）。
 - Lorek 會快取這個結果，外掛重新啟動前不會再問。
 
 ### 4.2 `open` / `close`
@@ -263,7 +264,7 @@ result 是下面兩種之一：
 ```
 
 - 這些欄位的值和其他設定一起存在來源的 `settings`，在 `open` 時送給外掛。儲存時，只留下 `initialize` 與這次 `fields` 列出的欄位的值。
-- 不可以是 `password`：Lorek 只依 `initialize` 得知要隱藏哪些值，這裡的 `password` 會當成 `text`。
+- `password` 欄位的 `key` 必須列在 `initialize` 的 `secrets`，Lorek 才知道要隱藏它的值；沒列出的會當成 `text`。不支援 `secrets` 的舊版 Lorek（v0.1.0 之後、加入 `secrets` 之前）一律當成 `text`，值會回傳給瀏覽器。
 - 回應可能要花一點時間（例如外掛要先下載東西），網頁會顯示讀取中。
 
 ## 5. 錯誤
@@ -306,7 +307,7 @@ func main() {
 - 若實作 `plugin.Locator`，`cover`／`page` 會回傳圖片網址；否則讀出 `Cover`／`OpenPage` 的內容以 base64 回傳。`plugin.AssetLocator` 之於 `asset`／`Asset` 也一樣。
 - 想把外掛加進 `lorek-sources`，在 `cmd/lorek-sources/main.go` 的 `sources` 登記一個 `plugin.Plugin` 即可。
 - 回傳 `source.ErrNotFound`、`source.ErrInvalid`、`source.ErrWrongKind`、`*source.RemoteError` 會自動對應到錯誤碼；其他錯誤視為 `remote`。
-- `Plugin` 設了 `Suggest`、`Fields` 時，會自動列在 `features` 並回應 `suggest`、`fields`。
+- `Plugin` 設了 `Suggest`、`Fields` 時，會自動列在 `features` 並回應 `suggest`、`fields`。`Fields` 會回傳 `password` 欄位時，把它們的 `key` 列在 `Secrets`。
 - `Serve` 會把 `os.Stdout` 改指向標準錯誤，避免誤印的內容破壞協定。
 
 ## 7. 手動測試

@@ -126,22 +126,29 @@ func TestSettingsSuggestAndFields(t *testing.T) {
 		t.Fatalf("fields for two books %+v", fr.Fields)
 	}
 	e.json("POST", "/api/source-types/comics/fields", settingsRequest{Settings: map[string]string{"books": "3"}}, &fr)
-	if len(fr.Fields) != 2 || fr.Fields[0].Type != plugin.FieldSelect || len(fr.Fields[0].Options) != 2 {
+	if len(fr.Fields) != 3 || fr.Fields[0].Type != plugin.FieldSelect || len(fr.Fields[0].Options) != 2 {
 		t.Fatalf("fields for three books %+v", fr.Fields)
 	}
 	// Lorek hides only the password fields it knows from initialize.
-	if fr.Fields[1].Type != plugin.FieldText {
-		t.Fatalf("added password field %+v", fr.Fields[1])
+	if fr.Fields[1].Type != plugin.FieldText || fr.Fields[2].Type != plugin.FieldPassword {
+		t.Fatalf("added password fields %+v", fr.Fields[1:])
 	}
 
 	// The values of other fields reach open as they are.
-	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站", Settings: map[string]string{"books": "3", "pref.order": "old"}}}, nil); resp.StatusCode != 200 {
+	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站", Settings: map[string]string{"books": "3", "pref.order": "old", "pref.login": "hunter2"}}}, nil); resp.StatusCode != 200 {
 		t.Fatalf("save: %d", resp.StatusCode)
 	}
 	var list []config.Source
 	e.json("GET", "/api/sources", nil, &list)
-	if list[0].Settings["pref.order"] != "old" {
+	if list[0].Settings["pref.order"] != "old" || list[0].Settings["pref.login"] != keepPassword {
 		t.Fatalf("saved %+v", list[0].Settings)
+	}
+	// Saving the hidden value keeps the stored one.
+	if resp := e.json("PUT", "/api/sources", list, nil); resp.StatusCode != 200 {
+		t.Fatalf("save again: %d", resp.StatusCode)
+	}
+	if v := e.s.config().Sources[0].Settings["pref.login"]; v != "hunter2" {
+		t.Fatalf("stored login %q", v)
 	}
 
 	if resp := e.json("POST", "/api/source-types/suwayomi/suggest", settingsRequest{Key: "url"}, nil); resp.StatusCode != 400 {

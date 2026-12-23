@@ -28,6 +28,8 @@ type Plugin struct {
 	// Fields, when set, gives the fields that the settings filled in so
 	// far add.
 	Fields func(ctx context.Context, settings map[string]string) ([]Field, error)
+	// Secrets are the keys of the password fields that Fields may add.
+	Secrets []string
 }
 
 // Locator may be implemented by an instance whose images Lorek can download
@@ -247,7 +249,7 @@ func (s *server) call(ctx context.Context, method string, raw json.RawMessage) (
 		if s.p.Fields != nil {
 			features = append(features, FeatureFields)
 		}
-		return InitializeResult{Protocol: ProtocolVersion, Name: s.p.Name, Settings: settings, Features: features}, nil
+		return InitializeResult{Protocol: ProtocolVersion, Name: s.p.Name, Settings: settings, Features: features, Secrets: s.p.Secrets}, nil
 
 	case MethodSuggest:
 		var p SuggestParams

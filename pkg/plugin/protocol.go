@@ -88,6 +88,10 @@ type InitializeResult struct {
 	// Features are the optional methods the plugin serves: FeatureSuggest,
 	// FeatureFields.
 	Features []string `json:"features,omitempty"`
+	// Secrets are the keys of the password fields that MethodFields may
+	// add. Lorek hides the values of these and of the password fields in
+	// Settings.
+	Secrets []string `json:"secrets,omitempty"`
 }
 
 // Optional methods a plugin may serve, as named in InitializeResult.Features.
@@ -146,8 +150,8 @@ type SuggestResult struct {
 
 // FieldsParams asks for the fields that the settings filled in so far
 // add, such as the options of what they pick. The answer is a FieldsResult.
-// Those fields are never of type password: Lorek would not know to hide
-// their values.
+// Lorek treats one of type password as text unless its key is in
+// InitializeResult.Secrets: it would not know to hide the value.
 type FieldsParams struct {
 	Settings map[string]string `json:"settings"`
 }

@@ -80,6 +80,9 @@ func (s *Server) secretFields(typ string) (secret map[string]bool, ok bool) {
 			secret[f.Key] = true
 		}
 	}
+	for _, k := range info.Secrets {
+		secret[k] = true
+	}
 	return secret, true
 }
 

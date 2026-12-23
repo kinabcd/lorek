@@ -43,8 +43,10 @@ var fakeComicsPlugin = plugin.Plugin{
 		return []plugin.Field{
 			{Key: "pref.order", Label: "順序", Type: plugin.FieldSelect, Default: "new", Options: []plugin.Option{{Value: "new", Label: "新到舊"}, {Value: "old", Label: "舊到新"}}},
 			{Key: "pref.token", Label: "權杖", Type: plugin.FieldPassword},
+			{Key: "pref.login", Label: "登入", Type: plugin.FieldPassword},
 		}, nil
 	},
+	Secrets: []string{"pref.login"}, // not pref.token
 }
 
 type fakeComics struct{ third bool }

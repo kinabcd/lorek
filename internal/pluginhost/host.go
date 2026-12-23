@@ -308,11 +308,15 @@ func (h *Host) Fields(ctx context.Context, settings map[string]string) ([]plugin
 	if err := h.call(ctx, plugin.FeatureFields, plugin.FieldsParams{Settings: orEmptyMap(settings)}, &r); err != nil {
 		return nil, err
 	}
-	// A password field would not be hidden: Lorek knows the password
-	// fields of a type from initialize only.
+	// A password field not named in initialize would not be hidden: Lorek
+	// knows the secrets of a type from there only.
+	info, err := h.Info(ctx)
+	if err != nil {
+		return nil, err
+	}
 	fields := []plugin.Field{}
 	for _, f := range r.Fields {
-		if f.Type == plugin.FieldPassword {
+		if f.Type == plugin.FieldPassword && !slices.Contains(info.Secrets, f.Key) {
 			f.Type = plugin.FieldText
 		}
 		fields = append(fields, f)
