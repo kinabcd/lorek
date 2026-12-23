@@ -1,6 +1,7 @@
 package suwayomi
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -9,16 +10,19 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// Plugin serves Suwayomi servers as a source plugin (lorek-sources suwayomi).
+// defaultURL is where Suwayomi listens unless set otherwise.
+const defaultURL = "http://localhost:4567"
+
+// Plugin serves Suwayomi servers as a source plugin (setting source: suwayomi).
 var Plugin = plugin.Plugin{
 	Name: "Suwayomi",
 	Settings: []plugin.Field{
-		{Key: "url", Label: "位址", Type: plugin.FieldURL, Required: true, Default: "http://localhost:4567", Placeholder: "http://localhost:4567"},
+		{Key: "url", Label: "位址", Type: plugin.FieldURL, Required: true, Default: defaultURL, Placeholder: defaultURL},
 		{Key: "username", Label: "帳號（Basic auth，選填）", Type: plugin.FieldText},
 		{Key: "password", Label: "密碼", Type: plugin.FieldPassword},
 	},
 	Open: func(ctx context.Context, instance string, settings map[string]string) (source.Online, error) {
-		s, err := New(instance, instance, settings["url"], settings["username"], settings["password"])
+		s, err := New(instance, instance, cmp.Or(settings["url"], defaultURL), settings["username"], settings["password"])
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", source.ErrInvalid, err)
 		}

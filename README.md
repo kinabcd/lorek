@@ -102,17 +102,20 @@ contents/
 
 ```jsonc
 "sourceTypes": {
-  "suwayomi": { "command": "/usr/lib/lorek/lorek-sources", "args": ["suwayomi"] },
-  "folder":   { "command": "/usr/lib/lorek/lorek-sources", "args": ["folder"] }
+  "builtin": { "command": "/usr/lib/lorek/lorek-sources" }
 }
 ```
 
-`lorek-sources` 內建的外掛：
+`lorek-sources` 內建的來源種類，新增來源時在網頁上選擇（設定 `source`）：
 
 - `suwayomi`：[Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) 伺服器。
 - `folder`：本機資料夾，每個子資料夾是一部漫畫，裡面的圖片資料夾或 `.cbz`／`.zip` 是一話。
 
-設定好類型後，在網頁的「探索」頁新增來源。協定與撰寫外掛的方式見 [docs/source-plugin.md](docs/source-plugin.md)。
+設定好類型後，在網頁的「探索」頁新增來源。
+
+v0.1.0 及更早的版本用命令列參數選擇（`"args": ["suwayomi"]`），現在不再接受參數。升級時先停止 Lorek，把 `sourceTypes` 裡的 `suwayomi`、`folder` 換成上面的 `builtin`，再把 `sources` 裡這些來源的 `type` 改成 `builtin`，並在 `settings` 加上 `"source": "suwayomi"` 或 `"source": "folder"`；`id` 保持不變，書架與閱讀進度才會接續。
+
+協定與撰寫外掛的方式見 [docs/source-plugin.md](docs/source-plugin.md)。
 
 ## 開發
 

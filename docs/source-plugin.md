@@ -2,7 +2,7 @@
 
 Lorek 的線上來源由「來源外掛」提供。外掛是一個獨立的程式，Lorek 啟動它，透過它的標準輸入／輸出用 JSON-RPC 2.0 溝通。外掛可以用任何語言撰寫，例如 Go（可用 `pkg/plugin`）或 Java（`java -jar xxx.jar`）。
 
-內建的外掛都在同一個執行檔 `lorek-sources`（`cmd/lorek-sources`）裡，用第一個命令列參數選擇：`lorek-sources suwayomi`（Suwayomi 伺服器）、`lorek-sources folder`（本機資料夾：每個子資料夾是一部漫畫，裡面的圖片資料夾或 .cbz／.zip 是一話）。它們也是實作範例。其他外掛可以是另外建置的執行檔，在 config.json 一樣以 `sourceTypes` 設定。
+內建的外掛是 `lorek-sources`（`cmd/lorek-sources`），一個外掛提供多種來源，由每組來源的設定 `source` 選擇，其他欄位再用 `fields`（見 4.8）依選擇列出：`suwayomi`（Suwayomi 伺服器）、`folder`（本機資料夾：每個子資料夾是一部漫畫，裡面的圖片資料夾或 .cbz／.zip 是一話）。它也是實作範例。其他外掛可以是另外建置的執行檔，在 config.json 一樣以 `sourceTypes` 設定。
 
 ## 1. 設定
 
@@ -12,8 +12,7 @@ Lorek 的線上來源由「來源外掛」提供。外掛是一個獨立的程�
 
 ```jsonc
 "sourceTypes": {
-  "suwayomi": { "command": "/usr/lib/lorek/lorek-sources", "args": ["suwayomi"] },
-  "folder":   { "command": "/usr/lib/lorek/lorek-sources", "args": ["folder"] },
+  "builtin": { "command": "/usr/lib/lorek/lorek-sources" },
   "foo": {
     "name": "Foo 漫畫",                        // 選填；預設用外掛自己回報的名稱
     "command": "java",
@@ -34,8 +33,8 @@ Lorek 的線上來源由「來源外掛」提供。外掛是一個獨立的程�
 
 ```jsonc
 "sources": [
-  { "id": "home", "type": "suwayomi", "name": "家裡", "settings": { "url": "http://localhost:4567", "username": "me", "password": "…" } },
-  { "id": "nas",  "type": "suwayomi", "name": "NAS",  "settings": { "url": "https://nas.lan:4567" } }
+  { "id": "home", "type": "builtin", "name": "家裡", "settings": { "source": "suwayomi", "url": "http://localhost:4567", "username": "me", "password": "…" } },
+  { "id": "nas",  "type": "builtin", "name": "NAS",  "settings": { "source": "suwayomi", "url": "https://nas.lan:4567" } }
 ]
 ```
 
@@ -305,7 +304,7 @@ func main() {
 
 - instance 實作 `source.Online`（`pkg/source`）。若也實作 `io.Closer`，`close` 時會呼叫 `Close`。
 - 若實作 `plugin.Locator`，`cover`／`page` 會回傳圖片網址；否則讀出 `Cover`／`OpenPage` 的內容以 base64 回傳。`plugin.AssetLocator` 之於 `asset`／`Asset` 也一樣。
-- 想把外掛加進 `lorek-sources`，在 `cmd/lorek-sources/main.go` 的 `sources` 登記一個 `plugin.Plugin` 即可。
+- 想把來源加進 `lorek-sources`，在 `cmd/lorek-sources/plugin.go` 的 `sources` 登記一個 `plugin.Plugin` 即可。
 - 回傳 `source.ErrNotFound`、`source.ErrInvalid`、`source.ErrWrongKind`、`*source.RemoteError` 會自動對應到錯誤碼；其他錯誤視為 `remote`。
 - `Plugin` 設了 `Suggest`、`Fields` 時，會自動列在 `features` 並回應 `suggest`、`fields`。`Fields` 會回傳 `password` 欄位時，把它們的 `key` 列在 `Secrets`。
 - `Serve` 會把 `os.Stdout` 改指向標準錯誤，避免誤印的內容破壞協定。
@@ -315,8 +314,8 @@ func main() {
 ```bash
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":1}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"open","params":{"instance":"a","settings":{"url":"http://localhost:4567"}}}' \
-  | ./lorek-sources suwayomi
+  '{"jsonrpc":"2.0","id":2,"method":"open","params":{"instance":"a","settings":{"source":"suwayomi","url":"http://localhost:4567"}}}' \
+  | ./lorek-sources
 ```
 
 注意這樣一次送出時，後面的請求可能在 `open` 完成前就被處理；Lorek 本身會等 `open` 回應後才送其他請求。

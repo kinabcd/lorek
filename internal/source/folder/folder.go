@@ -1,5 +1,5 @@
 // Package folder is a source plugin that serves a directory of comics on
-// the machine Lorek runs on (lorek-sources folder). Each subdirectory of
+// the machine Lorek runs on (setting source: folder). Each subdirectory of
 // the root is a series; each subdirectory of images, or .cbz/.zip file,
 // inside a series is a chapter.
 package folder
