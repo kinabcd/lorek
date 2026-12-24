@@ -371,7 +371,7 @@ export class LorekShelf extends LitElement {
   }
 
   private async newSeries() {
-    const s = await openSeriesForm(null);
+    const s = await openSeriesForm();
     if (s) navigate("series", s.id);
   }
 

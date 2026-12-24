@@ -3,20 +3,22 @@ import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import Sortable, { type SortableEvent } from "sortablejs";
 import * as api from "../api.ts";
-import type { Book, Series, SeriesFollow, Unit, UpdateInfo, UpdateMode } from "../api.ts";
+import type { Book, CountItem, EditableMeta, Series, SeriesFollow, Unit, UpdateInfo, UpdateMode } from "../api.ts";
 import { chooseDialog, confirmCheckDialog, confirmDialog, menuDialog, promptDialog } from "../components/dialog.ts";
 import { openBookForm } from "../components/book-form.ts";
 import { openFollow } from "../components/follow-dialog.ts";
 import { openRelink } from "../components/relink-dialog.ts";
 import { updateModeSeg } from "../components/update-mode.ts";
-import { openSeriesForm } from "../components/series-form.ts";
+import { decodeName, encodeName } from "../components/series-form.ts";
+import type { LorekTagsInput } from "../components/tags-input.ts";
 import { onSeriesEvent } from "../events.ts";
-import { href, navigate, replaceURL } from "../router.ts";
+import { href, navigate, replaceRoute, replaceURL } from "../router.ts";
 import { theme } from "../styles.ts";
 import { showError, toast } from "../toast.ts";
 import "../components/cover.ts";
 import "../components/downloads.ts";
 import "../components/nav.ts";
+import "../components/tags-input.ts";
 
 type UnitKind = "novel" | "comic";
 
@@ -45,6 +47,17 @@ function foundText(r: { new: number; jobs?: unknown[] }): string {
 // apart from the books.
 function followKey(f: { source: string; id: string }): string {
   return `\u0000${f.source}/${f.id}`;
+}
+
+// metaOf is the part of s edited on the page.
+function metaOf(s: Series): EditableMeta {
+  return { name: s.name, authors: s.authors, tags: s.tags, status: s.status, summary: s.summary, viewMode: s.viewMode, direction: s.direction };
+}
+
+// autosize makes a text box as tall as its text.
+function autosize(el: HTMLTextAreaElement) {
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight + 2}px`;
 }
 
 @customElement("lorek-series-page")
@@ -86,6 +99,17 @@ export class LorekSeriesPage extends LitElement {
   @state() accessor busy = false;
   // books whose hidden chapters are listed (manage mode)
   @state() accessor showHidden = new Set<string>();
+  // what the bar says about saving the fields of the series
+  @state() accessor saveState: "" | "saving" | "saved" = "";
+  private saveTimer = 0;
+  // Changes to the fields are shown at once and saved one after another;
+  // saveSeq is that of the last one, and stored what the server has.
+  private saving: Promise<void> = Promise.resolve();
+  private saveSeq = 0;
+  private stored: EditableMeta | null = null;
+  // the tags and authors of the bookshelf, suggested in manage mode
+  @state() accessor tagList: CountItem[] | null = null;
+  @state() accessor authorList: CountItem[] = [];
   // gen re-creates the book list after a drag, see onDrop.
   @state() accessor gen = 0;
 
@@ -167,6 +191,36 @@ export class LorekSeriesPage extends LitElement {
         flex-wrap: wrap;
         gap: 6px 10px;
         align-items: center;
+      }
+      .cover-btns {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      /* fields edited in place in manage mode */
+      textarea.edit {
+        display: block;
+        width: 100%;
+        min-height: 34px;
+        resize: none;
+        overflow: hidden;
+      }
+      textarea.edit.name {
+        flex: 1;
+        width: 0;
+        padding: 4px 10px;
+        font-size: 20px;
+        line-height: 1.4;
+      }
+      .kv lorek-tags-input {
+        flex: 1;
+        min-width: 0;
+      }
+      .warn {
+        color: var(--c-warn);
+        font-size: 12px;
+        margin-bottom: 14px;
       }
       .kv .chip {
         cursor: pointer;
@@ -391,9 +445,31 @@ export class LorekSeriesPage extends LitElement {
           grid-template-rows: auto 1fr;
           gap: 10px 14px;
         }
-        .detail lorek-cover {
+        .cover-box {
           grid-row: 1 / 3;
           --cover-font: 11px;
+        }
+        /* the fields take the whole width, below the cover */
+        .manage .detail {
+          grid-template-rows: none;
+        }
+        .manage .cover-box {
+          grid-row: auto;
+          grid-column: 1 / -1;
+          display: flex;
+          align-items: flex-end;
+          gap: 12px;
+        }
+        .manage .cover-box lorek-cover {
+          width: 104px;
+        }
+        .manage .dhead,
+        .manage .kv,
+        .manage .warn {
+          grid-column: 1 / -1;
+        }
+        .manage .dhead .btn {
+          display: none; /* the bar has a button to finish */
         }
         .info {
           display: contents;
@@ -458,9 +534,11 @@ export class LorekSeriesPage extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("beforeunload", this.onBeforeUnload);
     this.unsubscribe = onSeriesEvent((ev) => {
       if (ev.id !== this.sid || this.busy) return;
       if (ev.op === "delete") {
+        this.series = null; // nothing left to save
         toast("系列已被刪除或改名");
         navigate();
         return;
@@ -471,6 +549,9 @@ export class LorekSeriesPage extends LitElement {
   }
 
   override disconnectedCallback(): void {
+    this.flush();
+    window.removeEventListener("beforeunload", this.onBeforeUnload);
+    clearTimeout(this.saveTimer);
     this.unsubscribe?.();
     this.destroySortables();
     clearTimeout(this.reloadTimer);
@@ -478,8 +559,11 @@ export class LorekSeriesPage extends LitElement {
   }
 
   override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("sid") || (changed.has("manage") && !this.manage)) this.flush();
     if (changed.has("sid")) {
       this.manage = this.startManage;
+      this.busy = false;
+      this.saveState = "";
       this.series = null;
       this.error = "";
       this.load();
@@ -499,6 +583,12 @@ export class LorekSeriesPage extends LitElement {
   }
 
   override updated(changed: PropertyValues<this>): void {
+    if (this.manage && !this.tagList) {
+      this.tagList = [];
+      api.listTags().then((t) => (this.tagList = t), () => {});
+      api.listAuthors().then((a) => (this.authorList = a), () => {});
+    }
+    if (changed.has("manage") || changed.has("series")) this.renderRoot.querySelectorAll<HTMLTextAreaElement>("textarea.edit").forEach(autosize);
     if (changed.has("manage") && this.sid) {
       const h = href("series", this.sid) + (this.manage ? "?manage" : "");
       if (location.hash !== h) replaceURL(h);
@@ -508,7 +598,10 @@ export class LorekSeriesPage extends LitElement {
 
   private async load() {
     try {
-      this.series = await api.getSeries(this.sid);
+      const s = await api.getSeries(this.sid);
+      // A change still being saved brings the series back itself.
+      if (this.saveState === "saving" && this.series?.id === s.id) return;
+      this.series = s;
       this.loadUpdates();
       if (!this.remotes) api.listRemotes().then((r) => (this.remotes = Object.fromEntries(r.map((x) => [x.id, x.name]))), () => {});
       document.title = `${this.series.name} - Lorek`;
@@ -742,8 +835,9 @@ export class LorekSeriesPage extends LitElement {
     } else if (this.selecting) {
       body = this.renderPickBar();
     } else {
-      body = html`<b>管理模式</b>${this.renderManageButtons(s)}
+      body = html`<b role="status">${this.saveState === "saving" ? "儲存中…" : this.saveState ? "✓ 已儲存" : "管理模式"}</b>${this.renderManageButtons(s)}
         <div class="grow"></div>
+        <button class="btn sm" title="更多" aria-label="更多" ?disabled=${this.busy} @click=${() => this.moreMenu(s)}>⋯</button>
         <button class="btn sm primary" @click=${() => (this.manage = false)}>完成管理</button>`;
     }
     return html`<div class="manage-bar"><div class="inner">${body}</div></div>`;
@@ -1096,14 +1190,161 @@ export class LorekSeriesPage extends LitElement {
 
   // ---- actions ----
 
-  private async edit() {
-    const s = await openSeriesForm(this.series);
-    if (!s) return;
-    if (s.id !== this.sid) navigate("series", s.id);
-    else this.series = s;
+  // saveMeta changes fields of the series. They are shown right away; the
+  // changes are sent in order, each with those before it.
+  private saveMeta(patch: Partial<EditableMeta>) {
+    const old = this.series!;
+    const sid = old.id;
+    if (this.saveState !== "saving") this.stored = metaOf(old);
+    const now: Series = { ...old, ...patch };
+    this.series = now;
+    const seq = ++this.saveSeq;
+    // whether nothing was changed since, here or by going to another series
+    const last = () => seq === this.saveSeq && this.series?.id === sid;
+    clearTimeout(this.saveTimer);
+    this.saveState = "saving";
+    this.saving = this.saving.then(async () => {
+      try {
+        const s = await api.saveMeta(sid, metaOf(now));
+        if (this.series?.id === sid) this.stored = metaOf(s);
+        if (!last()) return;
+        this.series = s;
+        this.saveState = "saved";
+        if (!this.manage) toast("已儲存"); // the bar is gone
+        this.saveTimer = window.setTimeout(() => (this.saveState = ""), 2000);
+      } catch (e) {
+        showError(e);
+        if (!last()) return;
+        this.saveState = "";
+        this.series = { ...this.series!, ...this.stored! };
+        // What was typed stays in its box, to be saved again on leaving it.
+        await this.updateComplete;
+        for (const [key, el] of this.textBoxes()) {
+          el.value = now[key];
+          autosize(el);
+        }
+      }
+    });
   }
 
+  // textBoxes are the text boxes of the fields, shown in manage mode.
+  private textBoxes(): ["name" | "summary", HTMLTextAreaElement][] {
+    return [...this.renderRoot.querySelectorAll<HTMLTextAreaElement>("textarea.edit")].map((el) => [el.name as "name" | "summary", el]);
+  }
 
+  // typed is what the text boxes have that is not saved yet. An empty name
+  // is not taken.
+  private typed(): Partial<EditableMeta> {
+    const out: Partial<EditableMeta> = {};
+    if (!this.series) return out;
+    for (const [key, el] of this.textBoxes()) {
+      const v = key === "name" ? el.value.replace(/\s+/g, " ").trim() : el.value.trim();
+      if (v !== this.series[key] && (v || key !== "name")) out[key] = v;
+    }
+    return out;
+  }
+
+  // flush saves what is still being typed, before the boxes go away.
+  private flush() {
+    if (!this.series) return;
+    this.renderRoot.querySelectorAll<LorekTagsInput>(".kv lorek-tags-input").forEach((el) => el.commit());
+    const t = this.typed();
+    if (Object.keys(t).length) this.saveMeta(t);
+  }
+
+  private onBeforeUnload = (e: BeforeUnloadEvent) => {
+    this.flush();
+    if (this.saveState === "saving") e.preventDefault();
+  };
+
+  private leaveText(e: Event) {
+    const el = e.target as HTMLTextAreaElement;
+    if (el.name === "name" && !el.value.trim()) toast("名稱不能空白", "error");
+    const t = this.typed();
+    if (Object.keys(t).length) this.saveMeta(t);
+    else if (this.series) el.value = this.series[el.name as "name" | "summary"];
+    autosize(el);
+  }
+
+  private onTextKey(e: KeyboardEvent) {
+    const el = e.target as HTMLTextAreaElement;
+    if (e.isComposing) return;
+    if (e.key === "Escape") {
+      el.value = this.series![el.name as "name" | "summary"];
+      el.blur();
+    } else if (e.key === "Enter" && el.name === "name") {
+      e.preventDefault();
+      el.blur();
+    }
+  }
+
+  private renderText(key: "name" | "summary", label: string, value: string) {
+    return html`<textarea class="input edit ${key}" name=${key} rows="1" aria-label=${label} placeholder=${label} .value=${value}
+      @input=${(e: Event) => autosize(e.target as HTMLTextAreaElement)} @blur=${this.leaveText} @keydown=${this.onTextKey}></textarea>`;
+  }
+
+  // renderChoice is a control whose pick is saved at once.
+  private renderChoice<T extends string>(value: T, options: [T, string][], pick: (v: T) => void) {
+    return html`<div class="seg">
+      ${options.map(([v, label]) => html`<button type="button" class=${value === v ? "on" : ""} @click=${() => value !== v && pick(v)}>${label}</button>`)}
+    </div>`;
+  }
+
+  private async changeCover(change: () => Promise<Series>) {
+    try {
+      const { id, hasCover, coverVersion } = await change();
+      if (this.series?.id === id) this.series = { ...this.series, hasCover, coverVersion };
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  private uploadCover(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) void this.changeCover(() => api.putCover(this.sid, file));
+  }
+
+  private moreMenu(s: Series) {
+    menuDialog(s.name, [
+      { label: "資料夾改名", run: () => this.renameFolder() },
+      { label: "刪除系列", danger: true, run: () => this.deleteSeries() },
+    ]);
+  }
+
+  private async renameFolder() {
+    const old = decodeName(this.sid);
+    const folder = (await promptDialog("資料夾改名", "資料夾名稱", old, "改名後網址會變更，舊書籤失效。不能用的字元會自動跳脫，例如 Re:Zero → Re%3AZero"))?.trim();
+    if (!folder || folder === old || encodeName(folder) === this.sid) return;
+    // busy until the page of the new name is shown: the old one is reported
+    // as deleted.
+    this.busy = true;
+    try {
+      await this.saving;
+      const s = await api.renameSeries(this.sid, folder);
+      this.series = null;
+      replaceRoute(href("series", s.id) + "?manage");
+    } catch (e) {
+      this.busy = false;
+      showError(e);
+    }
+  }
+
+  private async deleteSeries() {
+    const ok = await confirmDialog(`刪除系列「${this.series!.name}」？`, "整個資料夾（包含所有內容與閱讀進度）都會刪除，無法復原。", { ok: "刪除", danger: true });
+    if (!ok) return;
+    this.busy = true;
+    try {
+      await this.saving;
+      await api.deleteSeries(this.sid);
+      this.series = null;
+      navigate();
+    } catch (e) {
+      this.busy = false;
+      showError(e);
+    }
+  }
 
   private async addBook() {
     const s = await openBookForm(this.series!);
@@ -1234,21 +1475,6 @@ export class LorekSeriesPage extends LitElement {
           : [{ label: "對應線上章", run: () => this.startMapping(b, u) }]),
       { label: "刪除", danger: true, run: () => this.deleteUnit(b, u) },
     ]);
-  }
-
-  private async setView(patch: Partial<Pick<Series, "viewMode" | "direction">>) {
-    const s = this.series!;
-    await this.run(() =>
-      api.saveMeta(s.id, {
-        name: s.name,
-        authors: s.authors,
-        tags: s.tags,
-        status: s.status,
-        summary: s.summary,
-        viewMode: patch.viewMode ?? s.viewMode,
-        direction: patch.direction ?? s.direction,
-      }),
-    );
   }
 
   // sameKind counts the books of the type of b, b included.
@@ -1439,42 +1665,50 @@ export class LorekSeriesPage extends LitElement {
       </div>
       <div class="wrap ${m ? "manage" : ""}">
         <div class="detail">
-          <lorek-cover .sid=${s.id} .name=${s.name} .version=${s.coverVersion}></lorek-cover>
+          <div class="cover-box">
+            <lorek-cover .sid=${s.id} .name=${s.name} .version=${s.coverVersion}></lorek-cover>
+            ${m
+              ? html`<div class="cover-btns">
+                  <label class="btn sm" title=${s.type === "comic" ? "未設定時使用第一頁" : "未設定時以名稱產生文字封面"}>換封面<input type="file" accept="image/*" hidden @change=${this.uploadCover} /></label>
+                  ${s.coverVersion.startsWith("c") ? html`<button class="btn sm" @click=${() => this.changeCover(() => api.deleteCover(this.sid))}>移除</button>` : ""}
+                </div>`
+              : ""}
+          </div>
           <div class="info">
             <div class="dhead">
-              <h1 class="grow">${s.name}</h1>
-              ${m ? html`<button class="btn" @click=${this.edit}>✎<span class="d-only">&nbsp;編輯</span></button>` : ""}
+              ${m ? this.renderText("name", "名稱", s.name) : html`<h1 class="grow">${s.name}</h1>`}
               <button class="btn ${m ? "primary" : ""}" @click=${() => (this.manage = !m)}>☰<span class="d-only">&nbsp;管理</span></button>
             </div>
             <dl class="kv">
-              ${s.authors.length ? html`<dt>作者</dt><dd>${s.authors.map((a) => html`<span class="chip">${a}</span>`)}</dd>` : ""}
-              ${s.tags.length ? html`<dt>標籤</dt><dd>${s.tags.map((t) => html`<span class="chip">${t}</span>`)}</dd>` : ""}
+              ${m
+                ? html`<dt>作者</dt>
+                    <dd><lorek-tags-input .value=${s.authors} .suggestions=${this.authorList} .onChange=${(authors: string[]) => this.saveMeta({ authors })}></lorek-tags-input></dd>
+                    <dt>標籤</dt>
+                    <dd><lorek-tags-input .value=${s.tags} .suggestions=${this.tagList ?? []} .onChange=${(tags: string[]) => this.saveMeta({ tags })}></lorek-tags-input></dd>`
+                : html`${s.authors.length ? html`<dt>作者</dt><dd>${s.authors.map((a) => html`<span class="chip">${a}</span>`)}</dd>` : ""}
+                  ${s.tags.length ? html`<dt>標籤</dt><dd>${s.tags.map((t) => html`<span class="chip">${t}</span>`)}</dd>` : ""}`}
               <dt>狀態</dt>
               <dd>
-                <span class="badge ${s.status}">${s.status === "completed" ? "完結" : "連載"}</span>
+                ${m
+                  ? this.renderChoice(s.status, [["ongoing", "連載"], ["completed", "完結"]], (status) => this.saveMeta({ status }))
+                  : html`<span class="badge ${s.status}">${s.status === "completed" ? "完結" : "連載"}</span>`}
                 <span class="badge kind">${kindLabel}</span>
                 <span class="muted">${s.books.length} 本・${units} ${unitsLabel}</span>
               </dd>
-              ${(s.type === "comic" || s.type === "mixed") && m
+              ${m && (s.type === "comic" || s.type === "mixed")
                 ? html`<dt>瀏覽</dt>
                     <dd>
-                      <div class="seg">
-                        ${(["single", "webtoon"] as const).map(
-                          (v) => html`<button class=${s.viewMode === v ? "on" : ""} @click=${() => this.setView({ viewMode: s.viewMode === v ? "" : v })}>
-                            ${v === "single" ? "單頁" : "條漫"}</button>`,
-                        )}
-                      </div>
-                      <div class="seg">
-                        ${(["ltr", "rtl"] as const).map(
-                          (v) => html`<button class=${s.direction === v ? "on" : ""} @click=${() => this.setView({ direction: s.direction === v ? "" : v })}>
-                            ${v === "ltr" ? "左→右" : "右→左"}</button>`,
-                        )}
-                      </div>
+                      ${this.renderChoice(s.viewMode, [["", "預設"], ["single", "單頁"], ["webtoon", "條漫"]], (viewMode) => this.saveMeta({ viewMode }))}
+                      ${this.renderChoice(s.direction, [["", "預設"], ["ltr", "左→右"], ["rtl", "右→左"]], (direction) => this.saveMeta({ direction }))}
                     </dd>`
                 : ""}
               ${this.renderFollows(s)}
+              ${m ? html`<dt class="top">簡介</dt><dd>${this.renderText("summary", "簡介", s.summary)}</dd>` : ""}
             </dl>
-            ${s.summary
+            ${m && s.metaSource !== "series.json"
+              ? html`<div class="warn">⚠ 目前資料來自${s.metaSource === "comicinfo" ? " ComicInfo.xml" : "預設值"}，尚未儲存為 series.json</div>`
+              : ""}
+            ${s.summary && !m
               ? html`<p class="summary" @click=${(e: Event) => (e.currentTarget as HTMLElement).classList.toggle("open")}>${s.summary}</p>`
               : ""}
             ${this.renderActions(s)}

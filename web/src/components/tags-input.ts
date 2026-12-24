@@ -128,6 +128,9 @@ export class LorekTagsInput extends LitElement {
       e.preventDefault();
       if (m.length && this.active < m.length && e.key === "Enter") this.add(m[this.active]!.name);
       else this.add(this.text);
+    } else if (e.key === "Escape" && this.text) {
+      e.stopPropagation();
+      this.text = "";
     } else if (e.key === "Backspace" && this.text === "" && this.value.length) {
       this.removeAt(this.value.length - 1);
     } else if (e.key === "ArrowDown" && m.length) {
