@@ -242,17 +242,21 @@ export class LorekExplore extends LitElement {
         .controls {
           margin: 12px 0;
         }
+        /* The buttons share the first line, never narrower than their text;
+           the catalog and the search have a line each. */
         .controls .seg {
-          flex: 1;
+          flex: 1 0 auto;
           display: flex;
+          order: -1;
         }
         .controls .seg button {
-          flex: 1;
-          padding: 6px 0;
+          flex: 1 0 auto;
+          padding: 6px 10px;
         }
-        .controls select {
+        .controls select,
+        .controls .search {
           max-width: none;
-          flex: 1;
+          flex: 1 0 100%;
         }
         .chips {
           flex-wrap: nowrap;
