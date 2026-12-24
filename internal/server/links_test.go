@@ -28,6 +28,11 @@ func TestPastedLinks(t *testing.T) {
 	if resp := e.json("POST", base+"/follows", remoteRef{Source: "nv", ID: "n1"}, nil); resp.StatusCode != 409 {
 		t.Fatalf("follow twice: %d", resp.StatusCode)
 	}
+	// It is shown by the name it has at the source.
+	var upds []updateInfo
+	if e.json("GET", base+"/updates", nil, &upds); len(upds) != 1 || upds[0].Name != "小說" {
+		t.Fatalf("updates: %+v", upds)
+	}
 	// The volumes there now are not new.
 	var res struct {
 		checkResult
@@ -44,6 +49,10 @@ func TestPastedLinks(t *testing.T) {
 	b := ls.FindBook("第二卷 (2)")
 	if b == nil || b.Type != library.KindNovel || b.Origin == nil || b.Origin.Book != "v2" || len(b.Units) != 1 || b.Units[0].Mode != library.ModeOnline {
 		t.Fatalf("linked book: %+v", ls.Books)
+	}
+	upds = nil
+	if e.json("GET", base+"/updates", nil, &upds); len(upds) != 2 || upds[1].Name != "小說" || upds[1].BookName != "第二卷" {
+		t.Fatalf("updates: %+v", upds)
 	}
 	if resp := e.json("POST", base+"/books", map[string]any{"link": remoteRef{Source: "nv", ID: "n1", Book: "v2"}}, nil); resp.StatusCode != 409 {
 		t.Fatalf("link a volume twice: %d", resp.StatusCode)

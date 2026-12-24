@@ -590,6 +590,10 @@ export interface UpdateInfo {
   source: string;
   id: string;
   sourceName: string;
+  // name of the online series, as last seen
+  name?: string;
+  // title there of the linked book, when the online series has several
+  bookName?: string;
   update: UpdateMode;
   hours: number;
   checked?: string;

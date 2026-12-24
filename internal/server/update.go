@@ -265,8 +265,17 @@ func (s *Server) markChecked(rid, sid string, d *source.SeriesDetail) {
 func (s *Server) markBooksChecked(rid, sid string, d *source.SeriesDetail, checked func(source.Book) bool) {
 	now := time.Now().UTC()
 	if _, err := s.updateState(rid, sid, func(st *remoteState) {
-		if st.Name == "" {
+		if d.Name != "" {
 			st.Name = d.Name
+		}
+		st.Books = nil
+		if len(d.Books) > 1 {
+			st.Books = map[string]string{}
+			for _, b := range d.Books {
+				if b.Title != "" {
+					st.Books[b.ID] = b.Title
+				}
+			}
 		}
 		known := []string{}
 		for _, b := range d.Books {
@@ -297,32 +306,36 @@ func (st remoteState) lastTry() time.Time {
 // updateInfo is the update state of a linked book, or with Book "" of a
 // series following a remote series for new volumes.
 type updateInfo struct {
-	Book       string             `json:"book"`
-	Source     string             `json:"source"`
-	ID         string             `json:"id"`
-	SourceName string             `json:"sourceName"` // "" when the source is no longer configured
-	Update     library.UpdateMode `json:"update"`
-	Hours      int                `json:"hours"`
-	Checked    time.Time          `json:"checked,omitzero"`
-	Tried      time.Time          `json:"tried,omitzero"`
-	Error      string             `json:"error,omitempty"`
+	Book       string `json:"book"`
+	Source     string `json:"source"`
+	ID         string `json:"id"`
+	SourceName string `json:"sourceName"`     // "" when the source is no longer configured
+	Name       string `json:"name,omitempty"` // of the online series, as last seen
+	// BookName is the title there of the linked book, when the online series
+	// has several.
+	BookName string             `json:"bookName,omitempty"`
+	Update   library.UpdateMode `json:"update"`
+	Hours    int                `json:"hours"`
+	Checked  time.Time          `json:"checked,omitzero"`
+	Tried    time.Time          `json:"tried,omitzero"`
+	Error    string             `json:"error,omitempty"`
 	// Next is when the next automatic check is due, if one will happen.
 	Next time.Time `json:"next,omitzero"`
 }
 
 func (s *Server) updateInfo(b *library.Book) updateInfo {
 	o := b.Origin
-	return s.linkInfo(b.ID, o.Source, o.ID, o.UpdateMode())
+	return s.linkInfo(b.ID, o.Source, o.ID, o.Book, o.UpdateMode())
 }
 
 func (s *Server) followInfo(f *library.Follow) updateInfo {
-	return s.linkInfo("", f.Source, f.ID, f.UpdateMode())
+	return s.linkInfo("", f.Source, f.ID, "", f.UpdateMode())
 }
 
-func (s *Server) linkInfo(book, source, id string, mode library.UpdateMode) updateInfo {
+func (s *Server) linkInfo(book, source, id, rbook string, mode library.UpdateMode) updateInfo {
 	st := s.readState(source, id)
 	info := updateInfo{
-		Book: book, Source: source, ID: id, Update: mode, Hours: s.config().AutoUpdateHours,
+		Book: book, Source: source, ID: id, Name: st.Name, BookName: st.Books[rbook], Update: mode, Hours: s.config().AutoUpdateHours,
 		Checked: st.Checked, Tried: st.Tried, Error: st.CheckError,
 	}
 	if rm, ok := s.remote(source); ok {

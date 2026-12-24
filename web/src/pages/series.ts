@@ -132,11 +132,21 @@ export class LorekSeriesPage extends LitElement {
         background: var(--c-raised);
         font-size: 13px;
       }
-      .origin .note {
+      /* the name has a line of its own, so a long one does not push the
+         controls around */
+      .origin .src,
+      .frow .src {
+        flex-basis: 100%;
+        overflow-wrap: anywhere;
+      }
+      .origin .note,
+      .frow .note {
+        flex: 1 1 160px;
         font-size: 12px;
         color: var(--c-muted);
       }
-      .origin .note.err {
+      .origin .note.err,
+      .frow .note.err {
         color: var(--c-danger);
       }
       .link-src {
@@ -144,13 +154,18 @@ export class LorekSeriesPage extends LitElement {
       }
       .kv dd.follows {
         display: grid;
-        gap: 8px;
-        justify-items: start;
+        gap: 14px;
+      }
+      .follows > .btn {
+        justify-self: start;
+      }
+      .kv dt.top {
+        align-self: start;
       }
       .frow {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: 6px 10px;
         align-items: center;
       }
       .kv .chip {
@@ -813,7 +828,7 @@ export class LorekSeriesPage extends LitElement {
   // their controls and a way to follow one more.
   private renderFollows(s: Series) {
     if (!this.manage) return s.follows.map((f) => this.renderFollow(f));
-    return html`<dt>追蹤</dt>
+    return html`<dt class="top">追蹤</dt>
       <dd class="follows">
         ${s.follows.map((f) => html`<div class="frow">${this.renderFollow(f)}</div>`)}
         <button class="btn sm" title="貼上連結或搜尋線上作品，追蹤它之後新增的卷或本" @click=${this.addFollow}>＋ 新增追蹤</button>
@@ -825,10 +840,11 @@ export class LorekSeriesPage extends LitElement {
   private renderFollow(f: SeriesFollow) {
     const u = this.upds[followKey(f)];
     const gone = !!u && !u.sourceName;
-    const name = u ? u.sourceName || `${f.source}（已移除）` : this.sourceName(f.source);
+    const src = u ? u.sourceName || `${f.source}（已移除）` : this.sourceName(f.source);
+    const name = u?.name ? `${src}・${u.name}` : src;
     const link = gone
       ? html`<span class="muted">${name}</span>`
-      : html`<a class="link" href=${href("remote", f.source, "series", f.id)}>${u?.error ? "⚠ " : ""}${name}・線上章節</a>`;
+      : html`<a class="link" href=${href("remote", f.source, "series", f.id)}>${u?.error ? "⚠ " : ""}${name}</a>`;
     if (!this.manage) {
       return html`<dt>追蹤</dt><dd>${link}${u && u.update !== "download" ? html` <span class="muted">（${u.update === "off" ? "已關閉" : "追更，不自動下載"}）</span>` : ""}</dd>`;
     }
@@ -837,13 +853,13 @@ export class LorekSeriesPage extends LitElement {
     if (gone) note = "上游來源已從設定中移除，無法自動更新";
     else if (u?.error) note = `上次檢查失敗（${when(u.tried)}）：${u.error}`;
     else if (u?.checked) note = `上次檢查：${when(u.checked)}`;
-    return html`${link}
+    return html`<span class="src">${link}</span>
         ${u
           ? html`${updateModeSeg(u.update, (m) => this.setFollowUpdate(f, m))}
               <button class="btn sm" ?disabled=${!!this.checking || gone} @click=${() => this.checkFollow(f)}>${this.checking === followKey(f) ? "檢查中…" : "立即檢查"}</button>`
           : ""}
-        <button class="btn sm ghost" @click=${() => this.unfollow(f)}>停止追蹤</button>
-        ${note ? html`<div class="muted" style="font-size:12px;flex-basis:100%">${note}</div>` : ""}`;
+        <span class="note ${u?.error || gone ? "err" : ""}">${note}</span>
+        <button class="btn sm ghost" @click=${() => this.unfollow(f)}>停止追蹤</button>`;
   }
 
   private async setUpdate(b: Book, mode: UpdateMode) {
@@ -904,7 +920,9 @@ export class LorekSeriesPage extends LitElement {
     const o = b.origin!;
     const u = this.upds[b.id];
     const gone = !!u && !u.sourceName;
-    const name = u ? u.sourceName || `${o.source}（已移除）` : this.sourceName(o.source);
+    const src = u ? u.sourceName || `${o.source}（已移除）` : this.sourceName(o.source);
+    // the book is often named after the series, which then is enough
+    const name = [src, u?.name, u?.bookName !== u?.name && u?.bookName].filter(Boolean).join("・");
     const when = (t?: string) => (t ? relTime(t) : "");
     let note = "";
     if (u?.error) note = `上次檢查失敗（${when(u.tried)}）：${u.error}`;
@@ -916,14 +934,13 @@ export class LorekSeriesPage extends LitElement {
     if (gone) note = b.type === "comic" ? "上游來源已從設定中移除，無法自動更新；可先「解除」，再「新增來源」改用其他來源" : "上游來源已從設定中移除，無法自動更新";
     return html`<div class="origin">
       <span class="src">🔗
-        ${gone ? html`<span class="muted">${name}</span>` : html`<a class="link" href=${href("remote", o.source, "series", o.id)}>${name}・線上章節</a>`}
+        ${gone ? html`<span class="muted">${name}</span>` : html`<a class="link" href=${href("remote", o.source, "series", o.id)}>${name}</a>`}
       </span>
       ${u
         ? html`${updateModeSeg(u.update, (m) => this.setUpdate(b, m))}
             <button class="btn sm" ?disabled=${!!this.checking || gone} @click=${() => this.checkNow(b)}>${this.checking === b.id ? "檢查中…" : "立即檢查"}</button>`
         : ""}
       <span class="note ${u?.error || gone ? "err" : ""}">${note}</span>
-      <span class="grow"></span>
       <button class="btn sm ${gone ? "primary" : "ghost"}" @click=${() => this.unlink(b)}>解除</button>
     </div>`;
   }

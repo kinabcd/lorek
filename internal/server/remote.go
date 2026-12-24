@@ -273,6 +273,9 @@ type remoteState struct {
 	ViewMode  string              `json:"viewMode,omitempty"`
 	Direction string              `json:"direction,omitempty"`
 	Kind      source.Kind         `json:"kind,omitempty"` // of the series, for the recent list
+	// Books has the titles of its books by ID, as of the last check, when
+	// it has several.
+	Books map[string]string `json:"books,omitempty"`
 	// Automatic update (spec §8.5): the chapters known at the last check.
 	Known      []string  `json:"known,omitempty"`
 	Checked    time.Time `json:"checked,omitzero"` // last successful check
