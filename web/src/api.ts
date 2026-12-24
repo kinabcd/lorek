@@ -59,7 +59,6 @@ export interface BookOrigin {
   // book is the volume of the remote series whose chapters go here.
   book?: string;
   units?: Record<string, string>;
-  noAutoUpdate?: boolean;
   // remote chapters hidden from the book
   hidden?: string[];
   // the chapters of the remote book, in the order of the source
@@ -98,8 +97,11 @@ export interface Series {
 export interface SeriesFollow {
   source: string;
   id: string;
-  noAutoUpdate?: boolean;
 }
+
+// What is done by itself about what an online source adds: nothing; keep the
+// chapter list up to date; or also download the new chapters.
+export type UpdateMode = "off" | "catalog" | "download";
 
 export interface EditableMeta {
   name: string;
@@ -182,9 +184,10 @@ export interface SourceConfig {
   settings?: Record<string, string>;
   // added to every series put on the bookshelf from this source
   tags?: string[];
-  // series put on the bookshelf from this source are not updated
-  // automatically unless asked; those already there keep their setting
+  // the update mode of series put on the bookshelf from this source unless
+  // asked otherwise: off, or catalog; those already there keep theirs
   noAutoUpdate?: boolean;
+  noAutoDownload?: boolean;
 }
 
 // A setting of a source. Values are strings: a bool is "true" or "false", a
@@ -372,6 +375,8 @@ export interface RemoteRef {
   source: string;
   id: string;
   book?: string;
+  // what is done about what it adds, by default as the source says
+  update?: UpdateMode;
 }
 
 // createBook adds a book; with link, one following that book of an online
@@ -478,8 +483,8 @@ export interface RemoteInfo {
   id: string;
   name: string;
   type: string;
-  // the default automatic update of series put on the bookshelf from it
-  autoUpdate: boolean;
+  // the default update mode of series put on the bookshelf from it
+  update: UpdateMode;
 }
 
 export interface Catalog {
@@ -585,7 +590,7 @@ export interface UpdateInfo {
   source: string;
   id: string;
   sourceName: string;
-  auto: boolean;
+  update: UpdateMode;
   hours: number;
   checked?: string;
   tried?: string;
@@ -652,22 +657,21 @@ export const setRemoteView = (rid: string, sid: string, viewMode: string, direct
 // startDownload queues chapters of a remote series into the bookshelf books
 // linked to it: one job for each book (a novel volume gets its own).
 // folder names the bookshelf series when this first download creates it,
-// and auto tells whether it is updated automatically (by default as the
-// source says).
-export const startDownload = (rid: string, sid: string, chapters: string[], folder = "", auto?: boolean) =>
-  json<DownloadJob & { jobs: DownloadJob[] }>("POST", `${rbase(rid, sid)}/download`, { chapters, ...(folder ? { folder } : {}), ...(auto === undefined ? {} : { auto }) });
+// and update is its update mode (by default as the source says).
+export const startDownload = (rid: string, sid: string, chapters: string[], folder = "", update?: UpdateMode) =>
+  json<DownloadJob & { jobs: DownloadJob[] }>("POST", `${rbase(rid, sid)}/download`, { chapters, ...(folder ? { folder } : {}), update });
 
 // downloadAll puts a remote series on the bookshelf, when it is not there
 // yet, and queues every chapter not downloaded.
-export const downloadAll = (rid: string, sid: string, auto?: boolean) =>
-  json<DownloadJob & { jobs: DownloadJob[] }>("POST", `${rbase(rid, sid)}/download`, { chapters: [], all: true, ...(auto === undefined ? {} : { auto }) });
+export const downloadAll = (rid: string, sid: string, update?: UpdateMode) =>
+  json<DownloadJob & { jobs: DownloadJob[] }>("POST", `${rbase(rid, sid)}/download`, { chapters: [], all: true, update });
 
 // addRemote puts a remote series on the bookshelf as a new series named
 // folder, linked to it, without downloading anything. A novel gets a book
 // for each volume.
 // With books, a series of several books gets all of them as books at once.
-export const addRemote = (rid: string, sid: string, folder: string, auto?: boolean, books = false) =>
-  json<Series>("POST", `${rbase(rid, sid)}/add`, { folder, ...(auto === undefined ? {} : { auto }), ...(books ? { books } : {}) });
+export const addRemote = (rid: string, sid: string, folder: string, update?: UpdateMode, books = false) =>
+  json<Series>("POST", `${rbase(rid, sid)}/add`, { folder, update, ...(books ? { books } : {}) });
 
 // remoteLink is the text that identifies a remote series for linking a
 // bookshelf book to it: the address of its page here.
@@ -691,7 +695,7 @@ export function parseRemoteLink(text: string): { rid: string; sid: string; book:
 
 const bpath = (sid: string, bid: string) => `/api/series/${path(sid)}/books/${path(bid)}`;
 export const getUpdates = (sid: string) => json<UpdateInfo[]>("GET", `/api/series/${path(sid)}/updates`);
-export const setAutoUpdate = (sid: string, bid: string, auto: boolean) => json<UpdateInfo>("PUT", `${bpath(sid, bid)}/update`, { auto });
+export const setUpdateMode = (sid: string, bid: string, update: UpdateMode) => json<UpdateInfo>("PUT", `${bpath(sid, bid)}/update`, { update });
 export const checkUpdate = (sid: string, bid: string) =>
   json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", `${bpath(sid, bid)}/update`);
 export const unlinkBook = (sid: string, bid: string) => json<Series>("DELETE", `${bpath(sid, bid)}/origin`);
@@ -710,7 +714,7 @@ export const checkAllUpdates = () => json<void>("POST", "/api/updates");
 // addFollow makes a series follow an online novel too, for its new volumes.
 export const addFollow = (sid: string, ref: RemoteRef) => json<Series>("POST", `/api/series/${path(sid)}/follows`, ref);
 const fpath = (sid: string, f: SeriesFollow) => `/api/series/${path(sid, "follows", f.source, f.id)}`;
-export const setFollowAuto = (sid: string, f: SeriesFollow, auto: boolean) => json<UpdateInfo>("PUT", fpath(sid, f), { auto });
+export const setFollowUpdate = (sid: string, f: SeriesFollow, update: UpdateMode) => json<UpdateInfo>("PUT", fpath(sid, f), { update });
 export const checkFollow = (sid: string, f: SeriesFollow) =>
   json<{ new: number; job?: DownloadJob; jobs?: DownloadJob[]; info: UpdateInfo }>("POST", fpath(sid, f));
 export const unfollow = (sid: string, f: SeriesFollow) => json<Series>("DELETE", fpath(sid, f));
@@ -749,8 +753,8 @@ export interface RelinkResult {
 // relinkBook links a book of a bookshelf comic to a remote series (spec
 // §8.6), or to one book of a remote comic of several; with dry set it only
 // reports how the chapters would match.
-export const relinkBook = (sid: string, bid: string, source: string, id: string, book: string, dry = false) =>
-  json<RelinkResult>("POST", `${bpath(sid, bid)}/origin${dry ? "?dry=1" : ""}`, { source, id, ...(book ? { book } : {}) });
+export const relinkBook = (sid: string, bid: string, source: string, id: string, book: string, update?: UpdateMode, dry = false) =>
+  json<RelinkResult>("POST", `${bpath(sid, bid)}/origin${dry ? "?dry=1" : ""}`, { source, id, ...(book ? { book } : {}), update });
 
 export const listDownloads = () => json<DownloadJob[]>("GET", "/api/downloads");
 export const retryDownload = (id: string) => json<void>("POST", `/api/downloads/${path(id)}/retry`);

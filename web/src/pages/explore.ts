@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, SourceType } from "../api.ts";
 import { confirmCheckDialog, confirmDialog } from "../components/dialog.ts";
+import { updateModeChecks, updateModeOfChecks } from "../components/update-mode.ts";
 import { openSourceForm } from "../components/source-form.ts";
 import { href } from "../router.ts";
 import { theme } from "../styles.ts";
@@ -537,18 +538,20 @@ export class LorekExplore extends LitElement {
     const ids = [...(this.selected ?? [])];
     if (!ids.length) return;
     const rid = this.rid;
-    const def = !this.sources?.find((x) => x.id === rid)?.noAutoUpdate;
+    const src = this.sources?.find((x) => x.id === rid);
+    const def = src?.noAutoUpdate ? "off" : src?.noAutoDownload ? "catalog" : "download";
     const r = await confirmCheckDialog(
       `加入 ${ids.length} 部到書架`,
       "每一部各建立一個新的系列，帶入名稱、作者、標籤、簡介與封面。",
       [
         { label: "下載所有章節", checked: localStorage.getItem(downloadAllKey) === "1" },
-        { label: "自動追更", checked: def },
+        ...updateModeChecks(def, 1),
       ],
       { ok: "加入書架" },
     );
     if (!r) return;
-    const [all = false, auto = def] = r.checks;
+    const all = !!r.checks[0];
+    const update = updateModeOfChecks(r.checks[1], r.checks[2]);
     localStorage.setItem(downloadAllKey, all ? "1" : "");
     let ok = 0;
     const failed: string[] = [];
@@ -556,8 +559,8 @@ export class LorekExplore extends LitElement {
     for (const [i, id] of ids.entries()) {
       this.adding = `加入中 ${i + 1}/${ids.length}…`;
       try {
-        if (all) await api.downloadAll(rid, id, auto);
-        else await api.addRemote(rid, id, "", auto);
+        if (all) await api.downloadAll(rid, id, update);
+        else await api.addRemote(rid, id, "", update);
         ok++;
       } catch (e) {
         failed.push(`${names.get(id) ?? id}：${e instanceof Error ? e.message : String(e)}`);

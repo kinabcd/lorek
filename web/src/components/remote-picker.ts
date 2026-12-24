@@ -1,7 +1,7 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { Catalog, RemoteInfo, RemoteItem } from "../api.ts";
+import type { Catalog, RemoteInfo, RemoteItem, UpdateMode } from "../api.ts";
 import { theme } from "../styles.ts";
 import "./cover.ts";
 
@@ -22,6 +22,8 @@ export interface RemotePick {
   id: string;
   book: string;
   item: RemoteItem;
+  // the default update mode of the source
+  update: UpdateMode;
 }
 
 // The part of a dialog that picks a series of an online source, by its
@@ -150,7 +152,8 @@ export class LorekRemotePicker extends LitElement {
 
   private pick(item: RemoteItem | null, book = "") {
     this.picked = item?.id ?? "";
-    this.onPick(item && { rid: this.rid, id: item.id, book, item });
+    const update = this.remotes?.find((r) => r.id === this.rid)?.update ?? "download";
+    this.onPick(item && { rid: this.rid, id: item.id, book, item, update });
   }
 
   // setRemote changes the source, and lists what it has unless list is

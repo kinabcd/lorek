@@ -19,8 +19,8 @@ func TestImportChapter(t *testing.T) {
 	if _, _, err := l.ImportChapter(s.ID, "-", "第1話", "c1", bytes.NewReader(cbz)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("without origin: %v", err)
 	}
-	if _, err := l.SetAutoUpdate(s.ID, "-", false); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("SetAutoUpdate without origin: %v", err)
+	if _, err := l.SetUpdateMode(s.ID, "-", UpdateOff); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("SetUpdateMode without origin: %v", err)
 	}
 	if _, err := l.Link(s.ID, "-", "home", "42", "", nil); err != nil {
 		t.Fatal(err)
@@ -31,15 +31,15 @@ func TestImportChapter(t *testing.T) {
 	if sid, _ := l.FindOrigin("home", "43"); sid != "" {
 		t.Fatalf("FindOrigin other = %q", sid)
 	}
-	if ser, err := l.SetAutoUpdate(s.ID, "-", false); err != nil || !ser.Books[0].Origin.NoAutoUpdate {
-		t.Fatalf("SetAutoUpdate off: %v", err)
+	if ser, err := l.SetUpdateMode(s.ID, "-", UpdateOff); err != nil || !ser.Books[0].Origin.NoAutoUpdate {
+		t.Fatalf("SetUpdateMode off: %v", err)
 	}
 	// Linking again keeps the setting.
 	if ser, err := l.Link(s.ID, "-", "home", "42", "", nil); err != nil || !ser.Books[0].Origin.NoAutoUpdate {
 		t.Fatalf("Link again: %v", err)
 	}
-	if ser, err := l.SetAutoUpdate(s.ID, "-", true); err != nil || ser.Books[0].Origin.NoAutoUpdate {
-		t.Fatalf("SetAutoUpdate on: %v", err)
+	if ser, err := l.SetUpdateMode(s.ID, "-", UpdateDownload); err != nil || ser.Books[0].Origin.NoAutoUpdate {
+		t.Fatalf("SetUpdateMode on: %v", err)
 	}
 	_, u1, err := l.ImportChapter(s.ID, "-", "第1話", "c1", bytes.NewReader(cbz))
 	if err != nil {
@@ -145,7 +145,7 @@ func TestMigrateOrigin(t *testing.T) {
 		t.Fatalf("migrated %+v", o)
 	}
 	// The next write stores the new form.
-	if _, err := l.SetAutoUpdate(s.ID, "-", true); err != nil {
+	if _, err := l.SetUpdateMode(s.ID, "-", UpdateDownload); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, s.ID, "series.json"))
@@ -213,7 +213,7 @@ func TestFollow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.SetFollowAuto(s.ID, "home", "9", false); !errors.Is(err, ErrNotFound) {
+	if _, err := l.SetFollowUpdate(s.ID, "home", "9", UpdateOff); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("auto without follow: %v", err)
 	}
 	if ser, err := l.Follow(s.ID, Follow{Source: "home", ID: "9"}); err != nil || len(ser.Follows) != 1 || ser.Follows[0].ID != "9" {
@@ -225,7 +225,7 @@ func TestFollow(t *testing.T) {
 	if sid, bid := l.FindOrigin("away", "3"); sid != s.ID || bid != "" {
 		t.Fatalf("FindOrigin = %q %q", sid, bid)
 	}
-	if ser, err := l.SetFollowAuto(s.ID, "home", "9", false); err != nil || !ser.FollowOf("home", "9").NoAutoUpdate || !ser.FollowOf("away", "3").NoAutoUpdate {
+	if ser, err := l.SetFollowUpdate(s.ID, "home", "9", UpdateOff); err != nil || !ser.FollowOf("home", "9").NoAutoUpdate || !ser.FollowOf("away", "3").NoAutoUpdate {
 		t.Fatalf("auto off: %+v %v", ser, err)
 	}
 	if ser, err := l.Unfollow(s.ID, "home", "9"); err != nil || len(ser.Follows) != 1 || ser.FollowOf("away", "3") == nil {

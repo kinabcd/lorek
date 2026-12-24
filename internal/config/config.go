@@ -97,6 +97,9 @@ type Source struct {
 	// put on the bookshelf from this source, for sources whose works seldom
 	// change. Series already there keep their own setting.
 	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
+	// NoAutoDownload has their updates only refresh the chapter list by
+	// default, not download new chapters.
+	NoAutoDownload bool `json:"noAutoDownload,omitempty"`
 }
 
 type Novel struct {

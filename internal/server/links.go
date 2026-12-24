@@ -17,6 +17,9 @@ type remoteRef struct {
 	Source string `json:"source"`
 	ID     string `json:"id"`
 	Book   string `json:"book,omitempty"` // remote book ID; "-" for the only one
+	// Update is what is done about what it adds, by default as the source
+	// says.
+	Update library.UpdateMode `json:"update,omitempty"`
 }
 
 // linkedElsewhere returns the name of the bookshelf series other than ls
@@ -47,7 +50,7 @@ func (s *Server) startFrom(rid string, d *source.SeriesDetail, checked func(sour
 // adds from now on become books of the series.
 func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 	var req remoteRef
-	if !decode(w, r, &req) {
+	if !decode(w, r, &req) || !validUpdate(w, req.Update) {
 		return
 	}
 	ls, err := s.lib.Series(r.PathValue("sid"))
@@ -73,7 +76,9 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "這個系列已經追蹤這部作品")
 		return
 	}
-	ls, err = s.lib.Follow(ls.ID, library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !autoUpdate(rm, nil)})
+	f := library.Follow{Source: rm.cfg.ID, ID: d.ID}
+	f.SetUpdateMode(updateMode(rm, req.Update))
+	ls, err = s.lib.Follow(ls.ID, f)
 	if err != nil {
 		fail(w, err)
 		return
@@ -86,8 +91,11 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 
 // linkNewBook adds to series sid a book linked to one book of an online
 // series, named title or else after that book. Its chapters there now are
-// not downloaded; later ones are, when the source updates automatically.
+// not downloaded; later ones are treated as ref.Update says.
 func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title string, ref remoteRef) {
+	if !validUpdate(w, ref.Update) {
+		return
+	}
 	ls, err := s.lib.Series(sid)
 	if err != nil {
 		fail(w, err)
@@ -134,8 +142,8 @@ func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title 
 		kind = library.KindNovel
 	}
 	ls, bid, err := s.addVolume(ls, kind, rm.cfg.ID, d.ID, rb.ID, title)
-	if err == nil && !autoUpdate(rm, nil) {
-		ls, err = s.lib.SetAutoUpdate(ls.ID, bid, false)
+	if mode := updateMode(rm, ref.Update); err == nil && (ref.Update != "" || mode != library.UpdateDownload) {
+		ls, err = s.lib.SetUpdateMode(ls.ID, bid, mode)
 	}
 	if err != nil {
 		fail(w, err)

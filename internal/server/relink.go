@@ -23,6 +23,9 @@ type relinkRequest struct {
 	ID     string `json:"id"`
 	// Book is the book of a remote comic of several to link to.
 	Book string `json:"book,omitempty"`
+	// Update is what is done about new chapters: by default they are
+	// downloaded.
+	Update library.UpdateMode `json:"update,omitempty"`
 }
 
 type relinkResult struct {
@@ -124,6 +127,9 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	if !validUpdate(w, req.Update) {
+		return
+	}
 	ls, err := s.lib.Series(r.PathValue("sid"))
 	if err != nil {
 		fail(w, err)
@@ -212,7 +218,10 @@ func (s *Server) relink(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
-	if _, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, rbook, units); err != nil {
+	if _, err = s.lib.Link(ls.ID, book.ID, req.Source, d.ID, rbook, units); err == nil && req.Update != "" {
+		_, err = s.lib.SetUpdateMode(ls.ID, book.ID, req.Update)
+	}
+	if err != nil {
 		fail(w, err)
 		return
 	}

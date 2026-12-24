@@ -221,7 +221,7 @@ export class LorekSettings extends LitElement {
                   <a class="btn" href=${href("explore")}>前往探索 →</a>
                 </div>
                 <div class="set-row">
-                  <div class="l">自動檢查新章節<small>每隔幾小時向上游確認已加入書架的漫畫，有新章節就自動下載；0 為關閉</small></div>
+                  <div class="l">自動檢查新章節<small>每隔幾小時向上游更新設為追更或自動下載的作品的目錄；自動下載的會接著下載新章節；0 為關閉</small></div>
                   <span class="row">${this.num(c.autoUpdateHours, (c, v) => (c.autoUpdateHours = Math.max(0, Math.round(v))), 1, "short")} 小時</span>
                   <button class="btn" @click=${this.checkAll}>立即全部檢查</button>
                 </div>

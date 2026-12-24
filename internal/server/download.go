@@ -256,26 +256,36 @@ type downloadRequest struct {
 	Chapters []string `json:"chapters"`
 	// All asks for every chapter of the series, in place of Chapters.
 	All bool `json:"all,omitempty"`
-	// The first download creates a bookshelf series named Folder, updated
-	// automatically as Auto says, or as the source does by default.
-	Folder string `json:"folder,omitempty"`
-	Auto   *bool  `json:"auto,omitempty"`
+	// The first download creates a bookshelf series named Folder, with the
+	// update mode Update, or that of the source by default.
+	Folder string             `json:"folder,omitempty"`
+	Update library.UpdateMode `json:"update,omitempty"`
 }
 
-// autoUpdate is whether a series put on the bookshelf from rm is updated
-// automatically: as asked, or else as the source does by default.
-func autoUpdate(rm *remote, asked *bool) bool {
-	if asked != nil {
-		return *asked
+// updateMode is the update mode of what is put on the bookshelf from rm: as
+// asked, or else the default of the source.
+func updateMode(rm *remote, asked library.UpdateMode) library.UpdateMode {
+	if asked != "" {
+		return asked
 	}
-	return !rm.cfg.NoAutoUpdate
+	return library.UpdateModeOf(rm.cfg.NoAutoUpdate, rm.cfg.NoAutoDownload)
+}
+
+// validUpdate answers a request asking for an unknown update mode; "" asks
+// for none.
+func validUpdate(w http.ResponseWriter, m library.UpdateMode) bool {
+	if m == "" || m.Valid() {
+		return true
+	}
+	writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown update mode %q", m))
+	return false
 }
 
 // startDownload queues the chapters of a remote series. The first download
 // creates the bookshelf series, with the metadata and cover of the source.
 func (s *Server) startDownload(w http.ResponseWriter, r *http.Request, rm *remote) {
 	var req downloadRequest
-	if !decode(w, r, &req) {
+	if !decode(w, r, &req) || !validUpdate(w, req.Update) {
 		return
 	}
 	sid := r.PathValue("sid")
@@ -293,7 +303,7 @@ func (s *Server) startDownload(w http.ResponseWriter, r *http.Request, rm *remot
 	case local != "":
 		ls, err = s.lib.Series(local)
 	default:
-		ls, err = s.createLocal(r.Context(), rm, d, req.Folder, autoUpdate(rm, req.Auto))
+		ls, err = s.createLocal(r.Context(), rm, d, req.Folder, updateMode(rm, req.Update))
 	}
 	if err != nil {
 		remoteFail(w, err)
@@ -477,9 +487,9 @@ func (s *Server) addVolume(ls *library.Series, kind library.Kind, rid, id, rbook
 			return nil, "", errNoBook
 		}
 		next, err = s.lib.Link(ls.ID, bid, rid, id, rbook, nil)
-		// A volume of a series not updated automatically is not either.
-		if f := ls.FollowOf(rid, id); err == nil && f != nil && f.NoAutoUpdate {
-			next, err = s.lib.SetAutoUpdate(ls.ID, bid, false)
+		// A volume is updated as the series following it is.
+		if f := ls.FollowOf(rid, id); err == nil && f != nil && f.UpdateMode() != library.UpdateDownload {
+			next, err = s.lib.SetUpdateMode(ls.ID, bid, f.UpdateMode())
 		}
 		if err == nil {
 			if d := s.keptDetail(rid, id); d != nil {
@@ -595,9 +605,9 @@ func numberSameTitles(all, chapters []source.Unit) []source.Unit {
 
 // createLocal creates the bookshelf series for a remote series. It starts
 // with no book and follows the remote series: a book is made for each of its
-// books when a chapter of it is downloaded, or right away when asked. auto
-// tells whether the series is updated automatically.
-func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDetail, folder string, auto bool) (*library.Series, error) {
+// books when a chapter of it is downloaded, or right away when asked. mode
+// is what is done about what the source adds.
+func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDetail, folder string, mode library.UpdateMode) (*library.Series, error) {
 	if folder == "" {
 		folder = d.Name
 	}
@@ -624,7 +634,9 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 	}
 	// The empty "-" CreateSeries made is not needed.
 	if ls, err = s.lib.DeleteBook(ls.ID, source.OnlineBook); err == nil {
-		ls, err = s.lib.Follow(ls.ID, library.Follow{Source: rm.cfg.ID, ID: d.ID, NoAutoUpdate: !auto})
+		f := library.Follow{Source: rm.cfg.ID, ID: d.ID}
+		f.SetUpdateMode(mode)
+		ls, err = s.lib.Follow(ls.ID, f)
 	}
 	if err != nil {
 		return nil, err
@@ -642,8 +654,8 @@ func (s *Server) createLocal(ctx context.Context, rm *remote, d *source.SeriesDe
 
 // addRequest is the body of POST /api/remote/{rid}/series/{sid}/add.
 type addRequest struct {
-	Folder string `json:"folder"`
-	Auto   *bool  `json:"auto,omitempty"` // as in downloadRequest
+	Folder string             `json:"folder"`
+	Update library.UpdateMode `json:"update,omitempty"` // as in downloadRequest
 	// Books adds a book for each book of the series right away, its chapters
 	// online, instead of when one is downloaded.
 	Books bool `json:"books,omitempty"`
@@ -654,7 +666,7 @@ type addRequest struct {
 // source count as known, so automatic updates fetch only later ones.
 func (s *Server) addRemote(w http.ResponseWriter, r *http.Request, rm *remote) {
 	var req addRequest
-	if !decode(w, r, &req) {
+	if !decode(w, r, &req) || !validUpdate(w, req.Update) {
 		return
 	}
 	sid := r.PathValue("sid")
@@ -674,7 +686,7 @@ func (s *Server) addRemote(w http.ResponseWriter, r *http.Request, rm *remote) {
 		remoteFail(w, err)
 		return
 	}
-	ls, err := s.createLocal(r.Context(), rm, d, req.Folder, autoUpdate(rm, req.Auto))
+	ls, err := s.createLocal(r.Context(), rm, d, req.Folder, updateMode(rm, req.Update))
 	if err != nil {
 		remoteFail(w, err)
 		return

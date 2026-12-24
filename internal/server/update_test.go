@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kinabcd/lorek/internal/config"
+	"github.com/kinabcd/lorek/internal/library"
 )
 
 func TestAutoUpdate(t *testing.T) {
@@ -39,7 +40,7 @@ func TestAutoUpdate(t *testing.T) {
 	}
 
 	info := getInfo()
-	if !info.Auto || info.Hours != 6 || info.Checked.IsZero() || info.SourceName != "家裡" || info.Next.IsZero() {
+	if info.Update != library.UpdateDownload || info.Hours != 6 || info.Checked.IsZero() || info.SourceName != "家裡" || info.Next.IsZero() {
 		t.Fatalf("info %+v", info)
 	}
 	type checked struct {
@@ -78,15 +79,15 @@ func TestAutoUpdate(t *testing.T) {
 		t.Fatal("checked before it was due")
 	}
 	info = updateInfo{}
-	e.json("PUT", local, map[string]bool{"auto": false}, &info)
-	if info.Auto || !info.Next.IsZero() {
+	e.json("PUT", local, map[string]string{"update": "off"}, &info)
+	if info.Update != library.UpdateOff || !info.Next.IsZero() {
 		t.Fatalf("turned off: %+v", info)
 	}
 	e.s.checkDue(context.Background(), true)
 	if st := e.s.readState("home", "7"); len(st.Known) != 3 {
 		t.Fatalf("checked while off: %v", st.Known)
 	}
-	e.json("PUT", local, map[string]bool{"auto": true}, &info)
+	e.json("PUT", local, map[string]string{"update": "download"}, &info)
 	e.s.checkDue(context.Background(), true)
 	if st := e.s.readState("home", "7"); len(st.Known) != 4 {
 		t.Fatalf("known after forced check: %v", st.Known)
@@ -298,5 +299,59 @@ func TestCleanTmp(t *testing.T) {
 	e.s.cleanCache()
 	if gone(b) || gone(c) {
 		t.Fatal("no limit removed pages")
+	}
+}
+
+// In mode catalog a check brings in what is new without downloading it.
+func TestUpdateCatalogOnly(t *testing.T) {
+	updatePause = 0
+	e := newEnv(t)
+	sources := func(settings map[string]string) {
+		if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "nv", Type: "novel", Name: "小說站", Settings: settings}}, nil); resp.StatusCode != 200 {
+			t.Fatalf("sources: %d", resp.StatusCode)
+		}
+	}
+	sources(nil)
+	base := "/api/remote/nv/series/n1"
+	if resp := e.json("POST", base+"/add", map[string]string{"folder": "x", "update": "often"}, nil); resp.StatusCode != 400 {
+		t.Fatalf("unknown mode: %d", resp.StatusCode)
+	}
+	var ls *library.Series
+	if resp := e.json("POST", base+"/add", addRequest{Folder: "線上小說", Update: library.UpdateCatalog, Books: true}, &ls); resp.StatusCode != 201 {
+		t.Fatalf("add: %d", resp.StatusCode)
+	}
+	if m := ls.Follows[0].UpdateMode(); m != library.UpdateCatalog {
+		t.Fatalf("follow mode %q", m)
+	}
+	books := len(ls.Books)
+	before := len(ls.OriginBook("nv", "n1", "v1").Units)
+	if m := ls.OriginBook("nv", "n1", "v1").Origin.UpdateMode(); m != library.UpdateCatalog {
+		t.Fatalf("book mode %q", m)
+	}
+
+	// The source adds a chapter to each volume and a third volume.
+	sources(map[string]string{"volumes": "3"})
+	e.s.checkDue(context.Background(), true)
+	ls, _ = e.lib.Series(ls.ID)
+	if b := ls.OriginBook("nv", "n1", "v1"); len(b.Units) != before+1 || fileUnits(b) != 0 {
+		t.Fatalf("first volume %+v", b.Units)
+	}
+	b := ls.OriginBook("nv", "n1", "v3")
+	if len(ls.Books) != books+1 || b == nil || len(b.Units) != 2 || fileUnits(b) != 0 || b.Origin.UpdateMode() != library.UpdateCatalog {
+		t.Fatalf("third volume %+v", b)
+	}
+	var jobs []Job
+	if e.json("GET", "/api/downloads", nil, &jobs); len(jobs) != 0 {
+		t.Fatalf("downloads %+v", jobs)
+	}
+
+	// What was seen this way is not new once downloading is turned on.
+	path := "/api/series/" + url.PathEscape(ls.ID) + "/books/" + url.PathEscape(b.ID) + "/update"
+	if resp := e.json("PUT", path, map[string]string{"update": "download"}, nil); resp.StatusCode != 200 {
+		t.Fatalf("set mode: %d", resp.StatusCode)
+	}
+	var res checkResult
+	if e.json("POST", path, nil, &res); res.New != 0 || len(res.Jobs) != 0 {
+		t.Fatalf("check after turning on: %+v", res)
 	}
 }

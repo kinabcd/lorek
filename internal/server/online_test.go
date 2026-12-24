@@ -167,7 +167,7 @@ func TestAddAutoUpdate(t *testing.T) {
 	}
 	var rs remoteSeriesResponse
 	e.json("GET", "/api/remote/home/series/7", nil, &rs)
-	if rs.Source.AutoUpdate {
+	if rs.Source.Update != library.UpdateOff {
 		t.Fatalf("source default %+v", rs.Source)
 	}
 
@@ -184,9 +184,8 @@ func TestAddAutoUpdate(t *testing.T) {
 	}
 
 	// Asking overrides it.
-	on := true
 	var job Job
-	if resp := e.json("POST", "/api/remote/home/series/7/download", downloadRequest{Chapters: []string{"11"}, Folder: "勇者2", Auto: &on}, &job); resp.StatusCode != 202 {
+	if resp := e.json("POST", "/api/remote/home/series/7/download", downloadRequest{Chapters: []string{"11"}, Folder: "勇者2", Update: library.UpdateDownload}, &job); resp.StatusCode != 202 {
 		t.Fatalf("download: %d", resp.StatusCode)
 	}
 	waitJob(t, e, job.ID)

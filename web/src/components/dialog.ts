@@ -220,7 +220,7 @@ export function confirmDialog(heading: string, message: string, opts: ConfirmOpt
 export function confirmCheckDialog(
   heading: string,
   message: string,
-  check: { label: string; checked: boolean } | { label: string; checked: boolean }[],
+  check: CheckOption | CheckOption[],
   opts: Pick<ConfirmOptions, "ok" | "danger"> = {},
 ): Promise<{ checked: boolean; checks: boolean[] } | null> {
   const checks = Array.isArray(check) ? check : [check];
@@ -240,6 +240,7 @@ export function confirmCheckDialog(
       dlg.append(row);
       return box;
     });
+    bindChecks(checks, boxes);
     const result = () => ({ checked: !!boxes[0]?.checked, checks: boxes.map((b) => b.checked) });
     dlg.append(
       button("取消", "", () => close(null)),
@@ -252,11 +253,26 @@ export function promptDialog(heading: string, label: string, value = "", hint = 
   return promptCheckDialog(heading, label, value, hint).then((r) => r?.value ?? null);
 }
 
-// A checkbox of a dialog. Ticking one of a group unticks the others.
+// A checkbox of a dialog. Ticking one of a group unticks the others. One
+// that needs another, given by its place, is ticked only together with it.
 export interface CheckOption {
   label: string;
   checked: boolean;
   group?: string;
+  needs?: number;
+}
+
+function bindChecks(checks: CheckOption[], boxes: HTMLInputElement[]) {
+  boxes.forEach((b, i) => {
+    const c = checks[i]!;
+    b.addEventListener("change", () => {
+      checks.forEach((o, k) => {
+        if (b.checked && k !== i && c.group && o.group === c.group) boxes[k]!.checked = false;
+        if (b.checked && c.needs === k) boxes[k]!.checked = true;
+        if (!b.checked && o.needs === i) boxes[k]!.checked = false;
+      });
+    });
+  });
 }
 
 // promptCheckDialog is promptDialog with checkboxes under the input, when
@@ -300,18 +316,11 @@ export function promptCheckDialog(
       const b = document.createElement("input");
       b.type = "checkbox";
       b.checked = c.checked;
-      if (c.group) {
-        b.addEventListener("change", () => {
-          if (!b.checked) return;
-          checks.forEach((o, i) => {
-            if (o.group === c.group && boxes[i] !== b) boxes[i]!.checked = false;
-          });
-        });
-      }
       boxes.push(b);
       row.append(b, document.createTextNode(c.label));
       box.append(row);
     }
+    bindChecks(checks, boxes);
     dlg.append(box);
     dlg.append(button("取消", "", () => close(null)), button("確定", "primary", submit));
     requestAnimationFrame(() => {

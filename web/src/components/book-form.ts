@@ -1,9 +1,10 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { Kind, RemoteSeries, Series } from "../api.ts";
+import type { Kind, RemoteSeries, Series, UpdateMode } from "../api.ts";
 import { theme } from "../styles.ts";
 import "./dialog.ts";
+import { updateModeField } from "./update-mode.ts";
 
 // The form that adds a book to a bookshelf series: its type and name, or
 // the link of one book of an online series, which the new book then
@@ -18,6 +19,8 @@ export class LorekBookForm extends LitElement {
   @state() accessor link = "";
   // the online series the link names, and its book
   @state() accessor remote: { series: RemoteSeries; book: string } | null = null;
+  // the update mode chosen for the linked book, or else that of the source
+  @state() accessor mode: UpdateMode | null = null;
   @state() accessor looking = false;
   @state() accessor busy = false;
   @state() accessor error = "";
@@ -116,7 +119,7 @@ export class LorekBookForm extends LitElement {
     this.error = "";
     try {
       const s = r
-        ? await api.createBook(this.series.id, name, "", { source: r.series.source.id, id: r.series.id, book: r.book })
+        ? await api.createBook(this.series.id, name, "", { source: r.series.source.id, id: r.series.id, book: r.book, update: this.mode ?? r.series.source.update })
         : await api.createBook(this.series.id, name, this.kind);
       this.onDone(s);
     } catch (err) {
@@ -159,8 +162,9 @@ export class LorekBookForm extends LitElement {
           ${r
             ? html`<div class="found">
                 追蹤：${r.series.source.name}「${r.series.name}」${r.series.books.length > 1 ? `的「${this.remoteTitle()}」` : ""}
-                <div class="hint">之後的新章節會自動下載；現有的章節可在系列頁線上閱讀或下載。</div>
-              </div>`
+                <div class="hint">現有的章節可在系列頁線上閱讀或下載。</div>
+              </div>
+              ${updateModeField(this.mode ?? r.series.source.update, (m) => (this.mode = m))}`
             : ""}
         </div>
         ${this.error ? html`<div class="error">${this.error}</div>` : ""}

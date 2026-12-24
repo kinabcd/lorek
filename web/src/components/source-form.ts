@@ -4,6 +4,7 @@ import * as api from "../api.ts";
 import type { CountItem, SourceConfig, SourceField, SourceOption, SourceType } from "../api.ts";
 import { theme } from "../styles.ts";
 import "./dialog.ts";
+import { updateModeSeg } from "./update-mode.ts";
 import "./tags-input.ts";
 
 const idPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -167,7 +168,7 @@ export class LorekSourceForm extends LitElement {
       const same = this.list.filter((x) => x.type === id).length;
       name = (t?.name ?? id) + (same ? ` ${same + 1}` : "");
     }
-    this.src = { id: sid, type: id, name, settings, tags: this.src.tags, noAutoUpdate: this.src.noAutoUpdate };
+    this.src = { id: sid, type: id, name, settings, tags: this.src.tags, noAutoUpdate: this.src.noAutoUpdate, noAutoDownload: this.src.noAutoDownload };
     this.result = "";
     this.extra = [];
     this.loadExtra();
@@ -263,7 +264,7 @@ export class LorekSourceForm extends LitElement {
       for (const [k, v] of Object.entries(s.settings ?? {})) if (!(k in settings) && v) settings[k] = v;
     }
     const tags = (s.tags ?? []).map((t) => t.trim()).filter((t, i, a) => t && a.indexOf(t) === i);
-    return { id: s.id, type: s.type, name: s.name.trim(), settings, ...(tags.length ? { tags } : {}), ...(s.noAutoUpdate ? { noAutoUpdate: true } : {}) };
+    return { id: s.id, type: s.type, name: s.name.trim(), settings, ...(tags.length ? { tags } : {}), ...(s.noAutoUpdate ? { noAutoUpdate: true } : s.noAutoDownload ? { noAutoDownload: true } : {}) };
   }
 
   private async test() {
@@ -495,12 +496,10 @@ export class LorekSourceForm extends LitElement {
         <div class="hint">從這個來源加入書架的系列，除了來源提供的標籤，還會加上這些標籤</div>
       </div>
       <div class="field">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-          <input type="checkbox" .checked=${!this.src.noAutoUpdate}
-            @change=${(e: Event) => (this.src = { ...this.src, noAutoUpdate: !(e.target as HTMLInputElement).checked })} />
-          加入書架時預設自動追更
-        </label>
-        <div class="hint">作品通常不再更新的來源可以關閉，省去定期檢查。加入書架時仍可個別選擇；已在書架上的系列不受影響</div>
+        <label>加入書架時預設</label>
+        <div>${updateModeSeg(this.src.noAutoUpdate ? "off" : this.src.noAutoDownload ? "catalog" : "download", (m) =>
+          (this.src = { ...this.src, noAutoUpdate: m === "off", noAutoDownload: m === "catalog" }))}</div>
+        <div class="hint">追更會定期更新目錄，自動下載還會下載新章節。作品通常不再更新的來源可以關閉，省去定期檢查。加入書架時仍可個別選擇；已在書架上的系列不受影響</div>
       </div>
       ${this.field("id", "代號", {
         disabled: this.editing,

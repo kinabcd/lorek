@@ -183,13 +183,13 @@ type remoteInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
-	// AutoUpdate is the default automatic update of the series put on the
-	// bookshelf from the source.
-	AutoUpdate bool `json:"autoUpdate"`
+	// Update is the default update mode of the series put on the bookshelf
+	// from the source.
+	Update library.UpdateMode `json:"update"`
 }
 
 func newRemoteInfo(c config.Source) remoteInfo {
-	return remoteInfo{c.ID, c.Name, c.Type, !c.NoAutoUpdate}
+	return remoteInfo{c.ID, c.Name, c.Type, library.UpdateModeOf(c.NoAutoUpdate, c.NoAutoDownload)}
 }
 
 func (s *Server) listRemotes(w http.ResponseWriter, r *http.Request) {

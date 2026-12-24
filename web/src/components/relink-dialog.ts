@@ -1,10 +1,11 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { Book, RelinkResult, RemoteItem, Series } from "../api.ts";
+import type { Book, RelinkResult, RemoteItem, Series, UpdateMode } from "../api.ts";
 import { theme } from "../styles.ts";
 import "./dialog.ts";
 import { norm, type RemotePick } from "./remote-picker.ts";
+import { updateModeField } from "./update-mode.ts";
 
 // The dialog that links a book of a bookshelf comic, not linked yet, to a
 // series of an online source (spec §8.6); to switch sources the book is
@@ -17,6 +18,8 @@ export class LorekRelink extends LitElement {
 
   @state() accessor picked: RemotePick | null = null;
   @state() accessor preview: RelinkResult | null = null;
+  // the update mode chosen, or else that of the source
+  @state() accessor mode: UpdateMode | null = null;
   @state() accessor busy = false;
   @state() accessor error = "";
   // the books of the picked series when it has several, and the one chosen
@@ -95,7 +98,7 @@ export class LorekRelink extends LitElement {
     const book = this.rbook;
     const current = () => this.picked === it && this.rbook === book;
     try {
-      const r = await api.relinkBook(this.series.id, this.book.id, it.rid, it.id, book, true);
+      const r = await api.relinkBook(this.series.id, this.book.id, it.rid, it.id, book, undefined, true);
       if (current()) this.preview = r;
     } catch (e) {
       if (current()) this.error = e instanceof Error ? e.message : String(e);
@@ -109,7 +112,7 @@ export class LorekRelink extends LitElement {
     this.busy = true;
     this.error = "";
     try {
-      this.onDone(await api.relinkBook(this.series.id, this.book.id, this.picked.rid, this.picked.id, this.rbook));
+      this.onDone(await api.relinkBook(this.series.id, this.book.id, this.picked.rid, this.picked.id, this.rbook, this.mode ?? this.picked.update));
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -136,7 +139,7 @@ export class LorekRelink extends LitElement {
       ${p.unmatched.length
         ? html`<div class="warn">對不上的本地章節：${p.unmatched.slice(0, 8).join("、")}${p.unmatched.length > 8 ? ` 等 ${p.unmatched.length} 章` : ""}</div>`
         : ""}
-      <div class="hint">之後自動更新只會下載這次之後上游新增的章節。</div>
+      <div class="hint">自動下載只會下載這次之後上游新增的章節。</div>
     </div>`;
   }
 
@@ -147,6 +150,7 @@ export class LorekRelink extends LitElement {
         pasteHint="線上作品頁「加入書架」→「連結到書架上既有的一本」"
         .note=${(it: RemoteItem) => (it.local ? "已連結到書架上的其他本" : "")}></lorek-remote-picker>
       ${this.renderBooks()} ${this.renderPreview()}
+      ${this.preview && this.picked ? updateModeField(this.mode ?? this.picked.update, (m) => (this.mode = m)) : ""}
       ${this.error ? html`<div class="error">${this.error}</div>` : ""}
       <button slot="footer" class="btn" @click=${() => this.onDone(null)}>取消</button>
       <button slot="footer" class="btn primary" ?disabled=${!this.preview || this.busy} @click=${this.apply}>連結</button>

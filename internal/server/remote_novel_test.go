@@ -237,7 +237,7 @@ func TestRemoteNovelDownload(t *testing.T) {
 	// The second volume, known before and not on the shelf, stays away.
 	var info []updateInfo
 	e.json("GET", "/api/series/"+ls.ID+"/updates", nil, &info)
-	if len(info) != 2 || info[0].Book != "" || !info[0].Auto || info[1].Book != "第一卷" {
+	if len(info) != 2 || info[0].Book != "" || info[0].Update != library.UpdateDownload || info[1].Book != "第一卷" {
 		t.Fatalf("updates %+v", info)
 	}
 	res = struct {
@@ -274,7 +274,7 @@ func TestRemoteNovelDownload(t *testing.T) {
 
 	// Following can be turned off, then stopped; the books stay linked.
 	var fi updateInfo
-	if resp := e.json("PUT", "/api/series/"+ls.ID+"/follows/nv/n1", map[string]bool{"auto": false}, &fi); resp.StatusCode != 200 || fi.Auto {
+	if resp := e.json("PUT", "/api/series/"+ls.ID+"/follows/nv/n1", map[string]string{"update": "off"}, &fi); resp.StatusCode != 200 || fi.Update != library.UpdateOff {
 		t.Fatalf("auto off: %d %+v", resp.StatusCode, fi)
 	}
 	var after library.Series

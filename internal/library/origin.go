@@ -25,6 +25,8 @@ type Origin struct {
 	// NoAutoUpdate leaves the book out of the automatic check for new
 	// chapters (spec §8.5).
 	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
+	// NoAutoDownload has that check only update Chapters, not download.
+	NoAutoDownload bool `json:"noAutoDownload,omitempty"`
 	// Hidden lists remote chapters not wanted in the book: the series page
 	// does not offer them, and automatic updates and "download all" skip
 	// them. Downloading one anyway takes it off the list.
@@ -41,12 +43,14 @@ func (o *Origin) IsHidden(id string) bool {
 
 // Follow links a series to an online series (spec §8.5): a volume that
 // appears there later becomes a new book, linked to it, and all its
-// chapters are downloaded. The books are linked one by one with Origin.
+// chapters are downloaded, unless told not to. The books are linked one by one with Origin.
 type Follow struct {
 	Source string `json:"source"`
 	ID     string `json:"id"`
 	// NoAutoUpdate stops looking for new volumes.
 	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
+	// NoAutoDownload leaves the chapters of new volumes online.
+	NoAutoDownload bool `json:"noAutoDownload,omitempty"`
 }
 
 // migrateFollow moves the single follow of older series.json files to
@@ -60,12 +64,19 @@ func (m *Meta) migrateFollow() {
 	m.Follows = addFollow(slices.Clone(m.Follows), f)
 }
 
-// addFollow adds f to list, or when list has the same remote series, turns
-// its automatic update on if f has it on.
+// addFollow adds f to list, or when list has the same remote series, keeps
+// the update mode of the two that does more.
 func addFollow(list []Follow, f Follow) []Follow {
 	for i := range list {
 		if list[i].Source == f.Source && list[i].ID == f.ID {
-			list[i].NoAutoUpdate = list[i].NoAutoUpdate && f.NoAutoUpdate
+			a, b := list[i].UpdateMode(), f.UpdateMode()
+			switch {
+			case a == UpdateDownload || b == UpdateDownload:
+				a = UpdateDownload
+			case a == UpdateCatalog || b == UpdateCatalog:
+				a = UpdateCatalog
+			}
+			list[i].SetUpdateMode(a)
 			return list
 		}
 	}
@@ -123,7 +134,7 @@ func (m *Meta) migrateOrigin(books []string) {
 	if m.Origins == nil {
 		m.Origins = map[string]*Origin{}
 	}
-	m.Origins[book] = &Origin{Source: o.Source, ID: o.ID, Units: units, NoAutoUpdate: o.NoAutoUpdate}
+	m.Origins[book] = &Origin{Source: o.Source, ID: o.ID, Units: units, NoAutoUpdate: o.NoAutoUpdate, NoAutoDownload: o.NoAutoDownload}
 }
 
 // Origins lists the books linked to online sources.
@@ -172,7 +183,7 @@ func (l *Library) FindOrigin(source, id string) (sid, bid string) {
 }
 
 // Follow makes series sid follow a remote series too. Following one it
-// already follows sets its automatic update.
+// already follows sets its update mode.
 func (l *Library) Follow(sid string, f Follow) (*Series, error) {
 	return l.changeFollows(sid, func(list []Follow) ([]Follow, error) {
 		for i := range list {
@@ -196,13 +207,16 @@ func (l *Library) Unfollow(sid, source, id string) (*Series, error) {
 	})
 }
 
-// SetFollowAuto turns the automatic check for new volumes of remote series
-// id of source on or off.
-func (l *Library) SetFollowAuto(sid, source, id string, on bool) (*Series, error) {
+// SetFollowUpdate sets what is done about new volumes of remote series id
+// of source.
+func (l *Library) SetFollowUpdate(sid, source, id string, mode UpdateMode) (*Series, error) {
+	if !mode.Valid() {
+		return nil, invalid("update mode %q", mode)
+	}
 	return l.changeFollows(sid, func(list []Follow) ([]Follow, error) {
 		for i := range list {
 			if list[i].Source == source && list[i].ID == id {
-				list[i].NoAutoUpdate = !on
+				list[i].SetUpdateMode(mode)
 				return list, nil
 			}
 		}
@@ -280,13 +294,13 @@ func (l *Library) changeOrigin(sid, bid string, change func(o *Origin) (*Origin,
 
 // Link points book bid to book rbook of a remote series ("" for all its
 // chapters), with units mapping the chapter IDs there to units of the book.
-// The automatic update setting is kept, and so are the hidden chapters when
+// The update mode is kept, and so are the hidden chapters when
 // the book stays linked to the same remote series.
 func (l *Library) Link(sid, bid, source, id, rbook string, units map[string]string) (*Series, error) {
 	return l.changeOrigin(sid, bid, func(o *Origin) (*Origin, error) {
 		n := &Origin{Source: source, ID: id, Book: rbook, Units: maps.Clone(units)}
 		if o != nil {
-			n.NoAutoUpdate = o.NoAutoUpdate
+			n.setUpdateMode(o.UpdateMode())
 			if o.Source == source && o.ID == id && o.Book == rbook {
 				n.Hidden, n.Chapters = o.Hidden, o.Chapters
 			}
@@ -390,14 +404,16 @@ func (l *Library) Unlink(sid, bid string) (*Series, error) {
 	return l.done(sid)
 }
 
-// SetAutoUpdate turns the automatic check for new chapters of book bid on
-// or off.
-func (l *Library) SetAutoUpdate(sid, bid string, on bool) (*Series, error) {
+// SetUpdateMode sets what is done about new chapters of book bid.
+func (l *Library) SetUpdateMode(sid, bid string, mode UpdateMode) (*Series, error) {
+	if !mode.Valid() {
+		return nil, invalid("update mode %q", mode)
+	}
 	return l.changeOrigin(sid, bid, func(o *Origin) (*Origin, error) {
 		if o == nil {
 			return nil, invalid("book has no origin")
 		}
-		o.NoAutoUpdate = !on
+		o.setUpdateMode(mode)
 		return o, nil
 	})
 }

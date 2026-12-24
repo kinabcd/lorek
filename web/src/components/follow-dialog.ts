@@ -1,11 +1,12 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { RemoteItem, Series } from "../api.ts";
+import type { RemoteItem, Series, UpdateMode } from "../api.ts";
 import { theme } from "../styles.ts";
 import "./dialog.ts";
 import type { RemotePick } from "./remote-picker.ts";
 import "./remote-picker.ts";
+import { updateModeField } from "./update-mode.ts";
 
 // The dialog that makes a bookshelf series follow one more online series,
 // for the books it adds. onDone receives the series, or null when
@@ -16,6 +17,8 @@ export class LorekFollow extends LitElement {
   @property({ attribute: false }) accessor onDone: (s: Series | null) => void = () => {};
 
   @state() accessor picked: RemotePick | null = null;
+  // the update mode chosen, or else that of the source
+  @state() accessor mode: UpdateMode | null = null;
   @state() accessor busy = false;
   @state() accessor error = "";
 
@@ -47,7 +50,7 @@ export class LorekFollow extends LitElement {
     this.busy = true;
     this.error = "";
     try {
-      this.onDone(await api.addFollow(this.series.id, { source: p.rid, id: p.id }));
+      this.onDone(await api.addFollow(this.series.id, { source: p.rid, id: p.id, update: this.mode ?? p.update }));
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -61,7 +64,10 @@ export class LorekFollow extends LitElement {
     return html`<lorek-dialog wide heading="新增追蹤" .onClose=${() => this.onDone(null)}>
       <lorek-remote-picker .text=${this.series.name} .onPick=${this.pick} .note=${this.taken}
         pasteHint="線上作品頁標題旁的「🔗 複製連結」"></lorek-remote-picker>
-      <div class="hint">之後那部作品新增的卷或本，會自動在這個系列建立並下載。</div>
+      ${p && !taken
+        ? html`${updateModeField(this.mode ?? p.update, (m) => (this.mode = m))}
+            <div class="hint">「追更」與「自動下載」都會把那部作品之後新增的卷或本建立到這個系列。</div>`
+        : ""}
       ${p && taken ? html`<div class="error">「${p.item.name}」${taken}。</div>` : ""}
       ${this.error ? html`<div class="error">${this.error}</div>` : ""}
       <button slot="footer" class="btn" @click=${() => this.onDone(null)}>取消</button>

@@ -3,11 +3,12 @@ import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import Sortable, { type SortableEvent } from "sortablejs";
 import * as api from "../api.ts";
-import type { Book, Series, SeriesFollow, Unit, UpdateInfo } from "../api.ts";
+import type { Book, Series, SeriesFollow, Unit, UpdateInfo, UpdateMode } from "../api.ts";
 import { chooseDialog, confirmCheckDialog, confirmDialog, menuDialog, promptDialog } from "../components/dialog.ts";
 import { openBookForm } from "../components/book-form.ts";
 import { openFollow } from "../components/follow-dialog.ts";
 import { openRelink } from "../components/relink-dialog.ts";
+import { updateModeSeg } from "../components/update-mode.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { onSeriesEvent } from "../events.ts";
 import { href, navigate, replaceURL } from "../router.ts";
@@ -33,6 +34,11 @@ function kindOf(b: Book): UnitKind {
 // unitWord counts the units of a book of kind k.
 function unitWord(k: UnitKind): string {
   return k === "comic" ? "章" : "篇";
+}
+
+// foundText tells what a check found, or is "".
+function foundText(r: { new: number; jobs?: unknown[] }): string {
+  return r.new ? `找到 ${r.new} 個新章節${r.jobs?.length ? "，開始下載" : ""}` : "";
 }
 
 // followKey keys the update state of a followed online series in upds,
@@ -763,9 +769,9 @@ export class LorekSeriesPage extends LitElement {
     this.showHidden = s;
   }
 
-  private async setFollowAuto(f: SeriesFollow, on: boolean) {
+  private async setFollowUpdate(f: SeriesFollow, mode: UpdateMode) {
     try {
-      const u = await api.setFollowAuto(this.sid, f, on);
+      const u = await api.setFollowUpdate(this.sid, f, mode);
       this.upds = { ...this.upds, [followKey(f)]: u };
     } catch (e) {
       showError(e);
@@ -777,7 +783,7 @@ export class LorekSeriesPage extends LitElement {
     try {
       const r = await api.checkFollow(this.sid, f);
       this.upds = { ...this.upds, [followKey(f)]: r.info };
-      toast(r.new ? `找到 ${r.new} 個新章節，開始下載` : "沒有新卷或新章節");
+      toast(foundText(r) || "沒有新卷或新章節");
     } catch (e) {
       showError(e);
       this.loadUpdates();
@@ -787,7 +793,7 @@ export class LorekSeriesPage extends LitElement {
   }
 
   private async unfollow(f: SeriesFollow) {
-    const ok = await confirmDialog("停止追蹤", "這部線上作品之後新增的卷不再自動建立與下載。已連結的各卷仍會照各自的設定追新章。", { ok: "停止追蹤" });
+    const ok = await confirmDialog("停止追蹤", "這部線上作品之後新增的卷不再自動建立。已連結的各卷仍會照各自的設定追更。", { ok: "停止追蹤" });
     if (!ok) return;
     await this.run(() => api.unfollow(this.sid, f));
     const { [followKey(f)]: _, ...rest } = this.upds;
@@ -824,7 +830,7 @@ export class LorekSeriesPage extends LitElement {
       ? html`<span class="muted">${name}</span>`
       : html`<a class="link" href=${href("remote", f.source, "series", f.id)}>${u?.error ? "⚠ " : ""}${name}・線上章節</a>`;
     if (!this.manage) {
-      return html`<dt>追蹤</dt><dd>${link}${u && !u.auto ? html` <span class="muted">（新卷不自動下載）</span>` : ""}</dd>`;
+      return html`<dt>追蹤</dt><dd>${link}${u && u.update !== "download" ? html` <span class="muted">（${u.update === "off" ? "已關閉" : "追更，不自動下載"}）</span>` : ""}</dd>`;
     }
     const when = (t?: string) => (t ? relTime(t) : "");
     let note = "";
@@ -833,19 +839,16 @@ export class LorekSeriesPage extends LitElement {
     else if (u?.checked) note = `上次檢查：${when(u.checked)}`;
     return html`${link}
         ${u
-          ? html`<div class="seg">
-                <button class=${u.auto ? "on" : ""} title="來源新增的卷自動建立並下載" @click=${() => !u.auto && this.setFollowAuto(f, true)}>追新卷</button>
-                <button class=${u.auto ? "" : "on"} @click=${() => u.auto && this.setFollowAuto(f, false)}>關閉</button>
-              </div>
+          ? html`${updateModeSeg(u.update, (m) => this.setFollowUpdate(f, m))}
               <button class="btn sm" ?disabled=${!!this.checking || gone} @click=${() => this.checkFollow(f)}>${this.checking === followKey(f) ? "檢查中…" : "立即檢查"}</button>`
           : ""}
         <button class="btn sm ghost" @click=${() => this.unfollow(f)}>停止追蹤</button>
         ${note ? html`<div class="muted" style="font-size:12px;flex-basis:100%">${note}</div>` : ""}`;
   }
 
-  private async setAuto(b: Book, on: boolean) {
+  private async setUpdate(b: Book, mode: UpdateMode) {
     try {
-      const u = await api.setAutoUpdate(this.sid, b.id, on);
+      const u = await api.setUpdateMode(this.sid, b.id, mode);
       this.upds = { ...this.upds, [b.id]: u };
     } catch (e) {
       showError(e);
@@ -857,7 +860,7 @@ export class LorekSeriesPage extends LitElement {
     try {
       const r = await api.checkUpdate(this.sid, b.id);
       this.upds = { ...this.upds, [b.id]: r.info };
-      toast(r.new ? `找到 ${r.new} 個新章節，開始下載` : "沒有新章節");
+      toast(foundText(r) || "沒有新章節");
     } catch (e) {
       showError(e);
       this.loadUpdates();
@@ -909,17 +912,14 @@ export class LorekSeriesPage extends LitElement {
     else if (u) note = "尚未檢查";
     if (u?.next && !u.error) note += `，下次約 ${when(u.next)}`;
     else if (u?.next) note += `；下次約 ${when(u.next)}`;
-    else if (u?.auto && u.hours === 0) note += "（設定中已關閉自動檢查）";
+    else if (u && u.update !== "off" && u.hours === 0) note += "（設定中已關閉自動檢查）";
     if (gone) note = b.type === "comic" ? "上游來源已從設定中移除，無法自動更新；可先「解除」，再「新增來源」改用其他來源" : "上游來源已從設定中移除，無法自動更新";
     return html`<div class="origin">
       <span class="src">🔗
         ${gone ? html`<span class="muted">${name}</span>` : html`<a class="link" href=${href("remote", o.source, "series", o.id)}>${name}・線上章節</a>`}
       </span>
       ${u
-        ? html`<div class="seg">
-              <button class=${u.auto ? "on" : ""} title="自動檢查新章節" @click=${() => !u.auto && this.setAuto(b, true)}>自動追更</button>
-              <button class=${u.auto ? "" : "on"} @click=${() => u.auto && this.setAuto(b, false)}>關閉</button>
-            </div>
+        ? html`${updateModeSeg(u.update, (m) => this.setUpdate(b, m))}
             <button class="btn sm" ?disabled=${!!this.checking || gone} @click=${() => this.checkNow(b)}>${this.checking === b.id ? "檢查中…" : "立即檢查"}</button>`
         : ""}
       <span class="note ${u?.error || gone ? "err" : ""}">${note}</span>

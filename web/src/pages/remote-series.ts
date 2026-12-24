@@ -3,6 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { DownloadJob, RemoteChapter, RemoteSeries } from "../api.ts";
 import { copyDialog, promptCheckDialog, type CheckOption } from "../components/dialog.ts";
+import { updateModeChecks, updateModeOfChecks } from "../components/update-mode.ts";
 import { onDownloadEvent, onSeriesEvent } from "../events.ts";
 import { href } from "../router.ts";
 import { theme } from "../styles.ts";
@@ -384,23 +385,23 @@ export class LorekRemoteSeries extends LitElement {
         checked: !all && localStorage.getItem(addBooksKey) === "1",
         group: "add",
       },
-      { label: `自動追更（新${w}與新章節）`, checked: s.source.autoUpdate },
+      ...updateModeChecks(s.source.update, 2),
     ]);
     if (!r) return;
     const books = !!r.checks[1];
     localStorage.setItem(downloadAllKey, r.checked ? "1" : "");
     localStorage.setItem(addBooksKey, books ? "1" : "");
-    const auto = r.checks[2] ?? s.source.autoUpdate;
+    const update = updateModeOfChecks(r.checks[2], r.checks[3]);
     try {
       if (books) {
-        await api.addRemote(this.rid, this.sid, r.value, auto, true);
+        await api.addRemote(this.rid, this.sid, r.value, update, true);
         toast(s.books.length > 1 ? `已加入書架，建立了 ${s.books.length} ${w}` : "已加入書架");
       } else if (r.checked && s.chapters.length) {
-        const res = await api.startDownload(this.rid, this.sid, s.chapters.map((c) => c.id), r.value, auto);
+        const res = await api.startDownload(this.rid, this.sid, s.chapters.map((c) => c.id), r.value, update);
         this.jobs = [...this.jobs, ...res.jobs.filter((job) => !this.jobs.some((j) => j.id === job.id))];
         toast(`已加入書架，並開始下載 ${res.jobs.reduce((n, j) => n + j.total, 0)} 章`);
       } else {
-        await api.addRemote(this.rid, this.sid, r.value, auto);
+        await api.addRemote(this.rid, this.sid, r.value, update);
         toast("已加入書架");
       }
       await this.load(false);
@@ -417,7 +418,7 @@ export class LorekRemoteSeries extends LitElement {
       "複製追蹤連結",
       "到書架上的系列按「管理」，在「追蹤」按「＋ 新增追蹤」，貼上這串文字。",
       api.remoteLink(this.rid, this.sid),
-      `之後這部作品新增的${bookWord(s)}，會自動在那個系列建立並下載。也可以在某一${bookWord(s)}的「🔗 新增來源」貼上，把書架上既有的一${bookWord(s)}連結到這裡。`,
+      `之後這部作品新增的${bookWord(s)}，會自動在那個系列建立，並可選擇是否自動下載。也可以在某一${bookWord(s)}的「🔗 新增來源」貼上，把書架上既有的一${bookWord(s)}連結到這裡。`,
     );
   };
 
@@ -445,14 +446,14 @@ export class LorekRemoteSeries extends LitElement {
       `複製「${title}」的連結`,
       "到書架上的系列按「管理」→「＋ 新增本」，貼到「線上的本」欄位。",
       api.remoteBookLink(this.rid, this.sid, book),
-      "會新增一本連結到這裡，之後的新章節自動下載；現有的章節可在系列頁線上閱讀或下載。",
+      "會新增一本連結到這裡，可選擇追更或自動下載新章節；現有的章節可在系列頁線上閱讀或下載。",
     );
   }
 
   private async addToShelf() {
     const s = this.series!;
     const w = bookWord(s);
-    const hint = `會帶入名稱、作者、標籤、簡介與封面。都沒有勾選時先建立空的系列，下載章節時才會建立那一${w}；自動追更時，之後來源新增的${w}會自動建立並下載。`;
+    const hint = `會帶入名稱、作者、標籤、簡介與封面。都沒有勾選時先建立空的系列，下載章節時才會建立那一${w}；追更時，之後來源新增的${w}也會建立，新章節要不要下載則看「自動下載新章節」。`;
     await this.createLocal(s.type === "novel" ? "建立新的小說系列" : "建立新的漫畫系列", hint);
   }
 

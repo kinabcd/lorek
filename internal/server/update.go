@@ -14,9 +14,10 @@ import (
 )
 
 // Automatic update (spec §8.5): every series downloaded from an online
-// source is checked every AutoUpdateHours. Chapters that appeared since the
-// last check are downloaded; the chapters known at the first download, or at
-// the first check, are the starting point.
+// source is checked every AutoUpdateHours, unless its update mode is off.
+// That brings the chapter list up to date; in mode download, the chapters
+// that appeared since the last check are downloaded too. The chapters known
+// at the first download, or at the first check, are the starting point.
 
 // updateTick is how often the updater looks for series that are due.
 const updateTick = 10 * time.Minute
@@ -86,9 +87,9 @@ func (s *Server) checkDue(ctx context.Context, force bool) {
 			if err != nil {
 				continue
 			}
-			auto := func(b *library.Book) bool { return !b.Origin.NoAutoUpdate }
+			auto := func(b *library.Book) bool { return b.Origin.UpdateMode() != library.UpdateOff }
 			f := ls.FollowOf(k.source, k.id)
-			volumes := f != nil && !f.NoAutoUpdate
+			volumes := f != nil && f.UpdateMode() != library.UpdateOff
 			if !volumes && !slices.ContainsFunc(linkedBooks(ls, k.source, k.id), auto) {
 				continue
 			}
@@ -136,11 +137,16 @@ type checkResult struct {
 	Jobs []Job `json:"jobs,omitempty"`
 }
 
-// checkOrigin asks the source for remote series id again and queues:
-//   - for each book of ls linked there that want reports true, the chapters
+// checkOrigin asks the source for remote series id again, which updates the
+// chapter lists of the books linked there, and looks for:
+//   - in each book of ls linked there that want reports true, the chapters
 //     added since the last check;
-//   - when volumes is set, every chapter of each volume added since the last
-//     check, into a book made for it when its first chapter is in.
+//   - when volumes is set, the volumes added since the last check, with all
+//     their chapters.
+//
+// In update mode download the chapters are queued, a new volume getting its
+// book when its first chapter is in. Otherwise they stay online, and a new
+// volume gets its book right away.
 //
 // Volumes known before but not on the bookshelf are left alone.
 func (s *Server) checkOrigin(ctx context.Context, rm *remote, ls *library.Series, id string, want func(*library.Book) bool, volumes bool) (checkResult, error) {
@@ -180,9 +186,11 @@ func (s *Server) checkOrigin(ctx context.Context, rm *remote, ls *library.Series
 				continue
 			}
 			var fresh []source.Unit
+			var mode library.UpdateMode
 			lb := ls.OriginBook(rid, id, b.ID)
 			switch {
 			case lb != nil:
+				mode = lb.Origin.UpdateMode()
 				for _, u := range b.Units {
 					if _, done := ls.OriginUnit(lb.ID, u.ID); !done && !slices.Contains(st.Known, u.ID) && !lb.Origin.IsHidden(u.ID) {
 						fresh = append(fresh, u)
@@ -194,11 +202,26 @@ func (s *Server) checkOrigin(ctx context.Context, rm *remote, ls *library.Series
 					continue
 				}
 				fresh = b.Units
+				mode = ls.FollowOf(rid, id).UpdateMode()
 			}
 			if len(fresh) == 0 {
 				continue
 			}
 			res.New += len(fresh)
+			if mode != library.UpdateDownload {
+				if lb == nil {
+					kind := library.KindComic
+					if d.Kind == source.KindNovel {
+						kind = library.KindNovel
+					}
+					next, _, err := s.addVolume(ls, kind, rid, id, b.ID, b.Title)
+					if err != nil {
+						return failed(err)
+					}
+					ls = next
+				}
+				continue
+			}
 			j, err := s.queueJob(rm, d, ls, b, fresh, true)
 			if err != nil {
 				return failed(err)
@@ -274,37 +297,37 @@ func (st remoteState) lastTry() time.Time {
 // updateInfo is the update state of a linked book, or with Book "" of a
 // series following a remote series for new volumes.
 type updateInfo struct {
-	Book       string    `json:"book"`
-	Source     string    `json:"source"`
-	ID         string    `json:"id"`
-	SourceName string    `json:"sourceName"` // "" when the source is no longer configured
-	Auto       bool      `json:"auto"`
-	Hours      int       `json:"hours"`
-	Checked    time.Time `json:"checked,omitzero"`
-	Tried      time.Time `json:"tried,omitzero"`
-	Error      string    `json:"error,omitempty"`
+	Book       string             `json:"book"`
+	Source     string             `json:"source"`
+	ID         string             `json:"id"`
+	SourceName string             `json:"sourceName"` // "" when the source is no longer configured
+	Update     library.UpdateMode `json:"update"`
+	Hours      int                `json:"hours"`
+	Checked    time.Time          `json:"checked,omitzero"`
+	Tried      time.Time          `json:"tried,omitzero"`
+	Error      string             `json:"error,omitempty"`
 	// Next is when the next automatic check is due, if one will happen.
 	Next time.Time `json:"next,omitzero"`
 }
 
 func (s *Server) updateInfo(b *library.Book) updateInfo {
 	o := b.Origin
-	return s.linkInfo(b.ID, o.Source, o.ID, !o.NoAutoUpdate)
+	return s.linkInfo(b.ID, o.Source, o.ID, o.UpdateMode())
 }
 
 func (s *Server) followInfo(f *library.Follow) updateInfo {
-	return s.linkInfo("", f.Source, f.ID, !f.NoAutoUpdate)
+	return s.linkInfo("", f.Source, f.ID, f.UpdateMode())
 }
 
-func (s *Server) linkInfo(book, source, id string, auto bool) updateInfo {
+func (s *Server) linkInfo(book, source, id string, mode library.UpdateMode) updateInfo {
 	st := s.readState(source, id)
 	info := updateInfo{
-		Book: book, Source: source, ID: id, Auto: auto, Hours: s.config().AutoUpdateHours,
+		Book: book, Source: source, ID: id, Update: mode, Hours: s.config().AutoUpdateHours,
 		Checked: st.Checked, Tried: st.Tried, Error: st.CheckError,
 	}
 	if rm, ok := s.remote(source); ok {
 		info.SourceName = rm.cfg.Name
-		if info.Auto && info.Hours > 0 {
+		if mode != library.UpdateOff && info.Hours > 0 {
 			info.Next = st.lastTry().Add(time.Duration(info.Hours) * time.Hour)
 			if now := time.Now().UTC(); info.Next.Before(now) {
 				info.Next = now // due; the updater gets to it within updateTick
@@ -354,7 +377,7 @@ func (s *Server) originBook(w http.ResponseWriter, r *http.Request) (*library.Se
 
 func (s *Server) putUpdate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Auto bool `json:"auto"`
+		Update library.UpdateMode `json:"update"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -363,7 +386,7 @@ func (s *Server) putUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ls, err := s.lib.SetAutoUpdate(ls.ID, b.ID, req.Auto)
+	ls, err := s.lib.SetUpdateMode(ls.ID, b.ID, req.Update)
 	if err != nil {
 		fail(w, err)
 		return
@@ -371,8 +394,8 @@ func (s *Server) putUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.updateInfo(ls.FindBook(b.ID)))
 }
 
-// checkNow checks one book right away, whether or not it is updated
-// automatically.
+// checkNow checks one book right away, also when its update mode is off;
+// new chapters are downloaded only in mode download.
 func (s *Server) checkNow(w http.ResponseWriter, r *http.Request) {
 	ls, b, ok := s.originBook(w, r)
 	if !ok {
@@ -399,17 +422,17 @@ func (s *Server) checkNow(w http.ResponseWriter, r *http.Request) {
 	}{res, s.updateInfo(b)})
 }
 
-// putFollow turns the check for new volumes of one remote series a series
-// follows on or off.
+// putFollow sets what is done about new volumes of one remote series a
+// series follows.
 func (s *Server) putFollow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Auto bool `json:"auto"`
+		Update library.UpdateMode `json:"update"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
 	src, id := r.PathValue("source"), r.PathValue("id")
-	ls, err := s.lib.SetFollowAuto(r.PathValue("sid"), src, id, req.Auto)
+	ls, err := s.lib.SetFollowUpdate(r.PathValue("sid"), src, id, req.Update)
 	if err != nil {
 		fail(w, err)
 		return
@@ -462,7 +485,7 @@ func (s *Server) unfollow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ls)
 }
 
-// checkAll starts checking every automatically updated book.
+// checkAll starts checking every book whose update mode is not off.
 func (s *Server) checkAll(w http.ResponseWriter, r *http.Request) {
 	select {
 	case s.upd.wake <- struct{}{}:
