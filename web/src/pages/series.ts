@@ -6,6 +6,7 @@ import * as api from "../api.ts";
 import type { Book, Series, SeriesFollow, Unit, UpdateInfo } from "../api.ts";
 import { chooseDialog, confirmCheckDialog, confirmDialog, menuDialog, promptDialog } from "../components/dialog.ts";
 import { openBookForm } from "../components/book-form.ts";
+import { openFollow } from "../components/follow-dialog.ts";
 import { openRelink } from "../components/relink-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { onSeriesEvent } from "../events.ts";
@@ -794,20 +795,12 @@ export class LorekSeriesPage extends LitElement {
   }
 
   private async addFollow() {
-    const text = await promptDialog(
-      "新增追蹤",
-      "線上作品的連結",
-      "",
-      "到線上作品頁按標題旁的「🔗 複製連結」，貼在這裡。之後那部作品新增的卷或本，會自動在這個系列建立並下載。",
-    );
-    if (!text) return;
-    const l = api.parseRemoteLink(text);
-    if (!l) {
-      showError(new Error("看不懂這串文字，請到線上作品頁按「🔗 複製連結」。"));
-      return;
-    }
-    await this.run(() => api.addFollow(this.sid, { source: l.rid, id: l.sid }));
+    const s = await openFollow(this.series!);
+    if (!s) return;
+    this.series = s;
+    this.gen++;
     this.loadUpdates();
+    toast("已新增追蹤");
   }
 
   // renderFollows lists the followed online series; in manage mode with
@@ -817,7 +810,7 @@ export class LorekSeriesPage extends LitElement {
     return html`<dt>追蹤</dt>
       <dd class="follows">
         ${s.follows.map((f) => html`<div class="frow">${this.renderFollow(f)}</div>`)}
-        <button class="btn sm" title="貼上線上作品的連結，追蹤它之後新增的卷或本" @click=${this.addFollow}>＋ 新增追蹤</button>
+        <button class="btn sm" title="貼上連結或搜尋線上作品，追蹤它之後新增的卷或本" @click=${this.addFollow}>＋ 新增追蹤</button>
       </dd>`;
   }
 
