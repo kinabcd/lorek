@@ -102,8 +102,32 @@ func TestSaveMetaFreezesComicInfo(t *testing.T) {
 	if err != nil || s.ViewMode != "" {
 		t.Fatalf("novel %+v %v", s, err)
 	}
-	if _, err := l.SaveMeta("空系列", EditableMeta{Name: "x"}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown type: %v", err)
+	// A series of no known type is saved too, and gets its type from what is
+	// put in later.
+	s, err = l.SaveMeta("空系列", EditableMeta{Name: "x", ViewMode: "webtoon"})
+	if err != nil || s.Name != "x" || s.Type != KindUnknown || s.ViewMode != "" || s.MetaSource != "series.json" {
+		t.Fatalf("no type: %+v %v", s, err)
+	}
+	tree(t, dir, map[string][]byte{"空系列/第一卷/1.md": []byte("text")})
+	l.Refresh("空系列")
+	if s, err = l.Series("空系列"); err != nil || s.Name != "x" || s.Type != KindNovel {
+		t.Fatalf("type found later: %+v %v", s, err)
+	}
+}
+
+// The empty books of a series of no known type can be put in order too.
+func TestSaveOrderNoType(t *testing.T) {
+	dir, l := sampleLibrary(t)
+	for _, b := range []string{"甲", "乙"} {
+		if err := os.MkdirAll(filepath.Join(dir, "空系列", b), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range [][]string{{"甲", "乙"}, {"乙", "甲"}} {
+		s, err := l.SaveOrder("空系列", Order{Books: want})
+		if err != nil || s.Type != KindUnknown || len(s.Books) != 2 || s.Books[0].ID != want[0] || s.Books[1].ID != want[1] {
+			t.Fatalf("order %v: %+v %v", want, s, err)
+		}
 	}
 }
 

@@ -209,9 +209,6 @@ func (l *Library) SaveMeta(sid string, e EditableMeta) (*Series, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.Type == KindUnknown {
-		return nil, invalid("series type is unknown")
-	}
 	if err := e.normalize(s.Type); err != nil {
 		return nil, invalid("%v", err)
 	}
@@ -231,9 +228,6 @@ func (l *Library) SaveOrder(sid string, o Order) (*Series, error) {
 	s, err := l.readSeries(sid)
 	if err != nil {
 		return nil, err
-	}
-	if s.Type == KindUnknown {
-		return nil, invalid("series type is unknown")
 	}
 	m := metaForWrite(s)
 	m.Order = &o
