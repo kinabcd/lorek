@@ -115,7 +115,7 @@ Lorek 的線上來源由「來源外掛」提供。外掛是一個獨立的程�
 
 `open` 應該檢查設定；設定錯誤時回 `invalid`（-32002），網頁的「測試連線」會顯示這個訊息。
 
-`services` 是 Lorek 設定頁提供給所有來源共用的服務，沒有設定時整個省略（舊版 Lorek 也不會送），外掛應當作選用：
+`services` 是 Lorek 設定頁提供給所有來源共用的服務，沒有設定時整個省略，外掛應當作選用：
 
 - `flaresolverr`：FlareSolverr 的位址（config.json 的 `flaresolverr`）。網站有 Cloudflare 驗證時可以用它取得 cookie。Go 外掛可直接用 `pkg/flaresolverr`：`flaresolverr.Choose(plugin.ServicesOf(ctx).FlareSolverr, 來源自己的設定)` 選出位址，`flaresolverr.New(位址).Transport(…)` 包住 HTTP transport，回傳 Blob 時把 `Headers(url, "")` 加進 headers。慣例上來源可以有自己的 `flaresolverr` 設定欄位：留空用 Lorek 的、`off` 不用、或填別的位址。
 
@@ -263,7 +263,7 @@ result 是下面兩種之一：
 ```
 
 - 這些欄位的值和其他設定一起存在來源的 `settings`，在 `open` 時送給外掛。儲存時，只留下 `initialize` 與這次 `fields` 列出的欄位的值。
-- `password` 欄位的 `key` 必須列在 `initialize` 的 `secrets`，Lorek 才知道要隱藏它的值；沒列出的會當成 `text`。不支援 `secrets` 的舊版 Lorek（v0.1.0 之後、加入 `secrets` 之前）一律當成 `text`，值會回傳給瀏覽器。
+- `password` 欄位的 `key` 必須列在 `initialize` 的 `secrets`，Lorek 才知道要隱藏它的值；沒列出的會當成 `text`。
 - 回應可能要花一點時間（例如外掛要先下載東西），網頁會顯示讀取中。
 
 ## 5. 錯誤

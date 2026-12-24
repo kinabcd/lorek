@@ -113,8 +113,6 @@ contents/
 
 設定好類型後，在網頁的「探索」頁新增來源。
 
-v0.1.0 及更早的版本用命令列參數選擇（`"args": ["suwayomi"]`），現在不再接受參數。升級時先停止 Lorek，把 `sourceTypes` 裡的 `suwayomi`、`folder` 換成上面的 `builtin`，再把 `sources` 裡這些來源的 `type` 改成 `builtin`，並在 `settings` 加上 `"source": "suwayomi"` 或 `"source": "folder"`；`id` 保持不變，書架與閱讀進度才會接續。
-
 協定與撰寫外掛的方式見 [docs/source-plugin.md](docs/source-plugin.md)。
 
 ## 開發
