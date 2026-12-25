@@ -733,8 +733,9 @@ export const mapChapter = (sid: string, bid: string, unit: string, chapter: stri
 export const checkAllUpdates = () => json<void>("POST", "/api/updates");
 
 // The series-wide link: new volumes of the online series become books.
-// addFollow makes a series follow an online novel too, for its new volumes.
-export const addFollow = (sid: string, ref: RemoteRef) => json<Series>("POST", `/api/series/${path(sid)}/follows`, ref);
+// addFollow makes a series follow an online series too, for its new volumes,
+// and adds those of books, by their remote IDs, right away.
+export const addFollow = (sid: string, ref: { source: string; id: string; update?: UpdateMode; books?: string[] }) => json<Series>("POST", `/api/series/${path(sid)}/follows`, ref);
 const fpath = (sid: string, f: SeriesFollow) => `/api/series/${path(sid, "follows", f.source, f.id)}`;
 export const setFollowUpdate = (sid: string, f: SeriesFollow, update: UpdateMode) => json<UpdateInfo>("PUT", fpath(sid, f), { update });
 export const checkFollow = (sid: string, f: SeriesFollow) =>

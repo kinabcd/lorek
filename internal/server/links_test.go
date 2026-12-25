@@ -85,3 +85,47 @@ func TestPastedLinks(t *testing.T) {
 		t.Fatalf("link elsewhere: %d", resp.StatusCode)
 	}
 }
+
+// Following an online series can add books it has now, without
+// downloading them.
+func TestFollowWithBooks(t *testing.T) {
+	updatePause = 0
+	e := newEnv(t)
+	if resp := e.json("PUT", "/api/sources", []config.Source{{ID: "cm", Type: "comics", Name: "漫畫站", Settings: map[string]string{"books": "3"}}}, nil); resp.StatusCode != 200 {
+		t.Fatalf("sources: %d", resp.StatusCode)
+	}
+	base := "/api/series/" + seg("漫畫")
+	if resp := e.json("POST", base+"/follows", followRequest{Source: "cm", ID: "c1", Books: []string{"b1", "b9"}}, nil); resp.StatusCode != 404 {
+		t.Fatalf("missing book: %d", resp.StatusCode)
+	}
+	var ls library.Series
+	if e.json("GET", base, nil, &ls); len(ls.Follows) != 0 || len(ls.Books) != 1 {
+		t.Fatalf("changed by a request refused: %+v", ls)
+	}
+	ls = library.Series{}
+	req := followRequest{Source: "cm", ID: "c1", Update: library.UpdateCatalog, Books: []string{"b3", "b1"}}
+	if resp := e.json("POST", base+"/follows", req, &ls); resp.StatusCode != 200 || ls.FollowOf("cm", "c1") == nil || len(ls.Books) != 3 {
+		t.Fatalf("follow: %d %+v", resp.StatusCode, ls)
+	}
+	for id, units := range map[string]int{"b1": 2, "b3": 1} {
+		b := ls.OriginBook("cm", "c1", id)
+		if b == nil || len(b.Units) != units || b.Units[0].Mode != library.ModeOnline || b.Origin.UpdateMode() != library.UpdateCatalog {
+			t.Errorf("book %s: %+v", id, b)
+		}
+	}
+	if ls.OriginBook("cm", "c1", "b2") != nil {
+		t.Error("a book not asked for was added")
+	}
+	// Neither the books added nor the one left out are new.
+	var res checkResult
+	if resp := e.json("POST", base+"/follows/cm/c1", nil, &res); resp.StatusCode != 200 || res.New != 0 {
+		t.Errorf("check: %d %+v", resp.StatusCode, res)
+	}
+
+	// Unfollowed and followed again: the ones there cannot be added twice.
+	e.json("DELETE", base+"/follows/cm/c1", nil, nil)
+	req.Books = []string{"b1"}
+	if resp := e.json("POST", base+"/follows", req, nil); resp.StatusCode != 409 {
+		t.Errorf("book there already: %d", resp.StatusCode)
+	}
+}

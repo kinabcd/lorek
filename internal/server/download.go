@@ -693,12 +693,8 @@ func (s *Server) addRemote(w http.ResponseWriter, r *http.Request, rm *remote) {
 	}
 	s.markChecked(rm.cfg.ID, sid, d)
 	if req.Books {
-		kind := library.KindComic
-		if d.Kind == source.KindNovel {
-			kind = library.KindNovel
-		}
 		for _, b := range d.Books {
-			if ls, _, err = s.addVolume(ls, kind, rm.cfg.ID, d.ID, b.ID, b.Title); err != nil {
+			if ls, _, err = s.addVolume(ls, kindOf(d), rm.cfg.ID, d.ID, b.ID, b.Title); err != nil {
 				fail(w, err)
 				return
 			}

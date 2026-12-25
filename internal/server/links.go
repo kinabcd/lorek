@@ -46,10 +46,35 @@ func (s *Server) startFrom(rid string, d *source.SeriesDetail, checked func(sour
 	s.markBooksChecked(rid, d.ID, d, checked)
 }
 
-// addFollow makes series {sid} follow an online novel too: the volumes it
-// adds from now on become books of the series.
+// followRequest is the body of POST /api/series/{sid}/follows.
+type followRequest struct {
+	Source string             `json:"source"`
+	ID     string             `json:"id"`
+	Update library.UpdateMode `json:"update,omitempty"` // as in remoteRef
+	// Books are the remote books to add to the series right away, their
+	// chapters online.
+	Books []string `json:"books,omitempty"`
+}
+
+// newBookTitle names the bookshelf book made for book b of d.
+func newBookTitle(d *source.SeriesDetail, b source.Book) string {
+	if len(d.Books) > 1 && b.Title != "" {
+		return b.Title
+	}
+	return d.Name
+}
+
+func kindOf(d *source.SeriesDetail) library.Kind {
+	if d.Kind == source.KindNovel {
+		return library.KindNovel
+	}
+	return library.KindComic
+}
+
+// addFollow makes series {sid} follow an online series too: the volumes it
+// adds from now on become books of the series, as do those asked for now.
 func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
-	var req remoteRef
+	var req followRequest
 	if !decode(w, r, &req) || !validUpdate(w, req.Update) {
 		return
 	}
@@ -76,6 +101,29 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "這個系列已經追蹤這部作品")
 		return
 	}
+	var add []source.Book // in the order of the source
+	if len(req.Books) > 0 {
+		if err := downloadable(d); err != nil {
+			remoteFail(w, err)
+			return
+		}
+		for _, id := range req.Books {
+			if !slices.ContainsFunc(d.Books, func(b source.Book) bool { return b.ID == id }) {
+				writeError(w, http.StatusNotFound, "線上作品沒有這一本")
+				return
+			}
+			if lb := ls.OriginBook(rm.cfg.ID, d.ID, id); lb != nil {
+				writeError(w, http.StatusConflict, "這一本已經連結到「"+lb.Title+"」")
+				return
+			}
+		}
+		for _, b := range d.Books {
+			if slices.Contains(req.Books, b.ID) {
+				add = append(add, b)
+			}
+		}
+	}
+	before := ls
 	f := library.Follow{Source: rm.cfg.ID, ID: d.ID}
 	f.SetUpdateMode(updateMode(rm, req.Update))
 	ls, err = s.lib.Follow(ls.ID, f)
@@ -85,7 +133,13 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 	}
 	// The volumes there now are not new; those on the bookshelf keep what
 	// their own check found.
-	s.startFrom(rm.cfg.ID, d, func(b source.Book) bool { return ls.OriginBook(rm.cfg.ID, d.ID, b.ID) == nil })
+	s.startFrom(rm.cfg.ID, d, func(b source.Book) bool { return before.OriginBook(rm.cfg.ID, d.ID, b.ID) == nil })
+	for _, b := range add {
+		if ls, _, err = s.addVolume(ls, kindOf(d), rm.cfg.ID, d.ID, b.ID, newBookTitle(d, b)); err != nil {
+			fail(w, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, ls)
 }
 
@@ -132,16 +186,9 @@ func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title 
 		return
 	}
 	if title == "" {
-		title = d.Name
-		if len(d.Books) > 1 && rb.Title != "" {
-			title = rb.Title
-		}
+		title = newBookTitle(d, rb)
 	}
-	kind := library.KindComic
-	if d.Kind == source.KindNovel {
-		kind = library.KindNovel
-	}
-	ls, bid, err := s.addVolume(ls, kind, rm.cfg.ID, d.ID, rb.ID, title)
+	ls, bid, err := s.addVolume(ls, kindOf(d), rm.cfg.ID, d.ID, rb.ID, title)
 	if mode := updateMode(rm, ref.Update); err == nil && (ref.Update != "" || mode != library.UpdateDownload) {
 		ls, err = s.lib.SetUpdateMode(ls.ID, bid, mode)
 	}
