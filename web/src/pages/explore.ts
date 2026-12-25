@@ -1,7 +1,7 @@
 import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, SourceType, Summary } from "../api.ts";
+import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, Summary } from "../api.ts";
 import { confirmCheckDialog, confirmDialog, isShortcut } from "../components/dialog.ts";
 import { updateModeChecks, updateModeOfChecks } from "../components/update-mode.ts";
 import { openSourceForm } from "../components/source-form.ts";
@@ -41,8 +41,6 @@ function forget(rid: string) {
   for (const k of cache.keys()) if (k.startsWith(rid + "?")) cache.delete(k);
 }
 
-type Status = { ok: true; text: string } | { ok: false; text: string } | null;
-
 // The explore page. Without rid it lists the online sources,
 // which are added, edited and removed here; with rid it shows the reading
 // history, the library and the catalogs of that source.
@@ -52,8 +50,6 @@ export class LorekExplore extends LitElement {
   @property({ attribute: false }) accessor query = new URLSearchParams();
 
   @state() accessor sources: SourceConfig[] | null = null;
-  @state() accessor types: SourceType[] = [];
-  @state() accessor status: Record<string, Status> = {};
   // the bookshelf, to count the series linked to each source
   @state() accessor shelf: Summary[] | null = null;
   @state() accessor catalogs: Catalog[] = [];
@@ -194,16 +190,6 @@ export class LorekExplore extends LitElement {
         color: var(--c-muted);
         overflow-wrap: anywhere;
       }
-      .src .st {
-        font-size: 13px;
-        color: var(--c-muted);
-      }
-      .src .st.ok {
-        color: var(--c-ok);
-      }
-      .src .st.bad {
-        color: var(--c-danger);
-      }
       .src .acts {
         display: flex;
         flex-wrap: wrap;
@@ -317,9 +303,7 @@ export class LorekExplore extends LitElement {
   private async loadSources() {
     try {
       this.sources = await api.getSources();
-      if (!this.rid) this.checkAll();
-      // Only for showing the type names; the plugins are running by now.
-      api.getSourceTypes().then((t) => (this.types = t), () => {});
+      if (!this.rid) this.loadShelf();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     }
@@ -327,28 +311,6 @@ export class LorekExplore extends LitElement {
 
   private loadShelf() {
     api.listSeries().then((l) => (this.shelf = l), () => {});
-  }
-
-  // checkAll shows whether each source answers, reusing the catalog list,
-  // and how many series are linked to it.
-  private checkAll() {
-    this.loadShelf();
-    for (const src of this.sources ?? []) {
-      const id = src.id;
-      const cached = catalogCache.get(id);
-      if (cached) {
-        this.status = { ...this.status, [id]: { ok: true, text: `✓ ${cached.catalogs.length} 個目錄` } };
-        continue;
-      }
-      this.status = { ...this.status, [id]: null };
-      api.remoteCatalogs(id).then(
-        (c) => {
-          catalogCache.set(id, c);
-          this.status = { ...this.status, [id]: { ok: true, text: `✓ ${c.catalogs.length} 個目錄` } };
-        },
-        (e) => (this.status = { ...this.status, [id]: { ok: false, text: `✗ ${e instanceof Error ? e.message : String(e)}` } }),
-      );
-    }
   }
 
   private async editSource(index: number) {
@@ -359,7 +321,7 @@ export class LorekExplore extends LitElement {
     forget(id);
     this.sources = list;
     toast(index >= 0 ? "已儲存" : "已新增來源");
-    this.checkAll();
+    this.loadShelf();
   }
 
   private async removeSource(index: number) {
@@ -388,7 +350,7 @@ export class LorekExplore extends LitElement {
   override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("rid") && !this.rid) {
       this.error = "";
-      if (this.sources) this.checkAll();
+      if (this.sources) this.loadShelf();
     }
     if (!this.rid) return;
     if (changed.has("rid")) {
@@ -676,17 +638,6 @@ export class LorekExplore extends LitElement {
     return html`<div class="controls">${tabSeg}</div>`;
   }
 
-  // describe is the type of a source and its settings that are not secret.
-  private describe(src: SourceConfig): string {
-    const t = this.types.find((x) => x.id === src.type);
-    const parts = [t?.name ?? src.type];
-    for (const f of t?.settings ?? []) {
-      const v = src.settings?.[f.key];
-      if (f.type !== "password" && v && v !== api.KEEP_PASSWORD) parts.push(v);
-    }
-    return parts.join(" ・ ");
-  }
-
   private renderSources() {
     const list = this.sources;
     if (!list) return this.error ? "" : html`<div class="spinner">載入中…</div>`;
@@ -713,12 +664,10 @@ export class LorekExplore extends LitElement {
     };
     return html`<div class="sources">
       ${list.map((src, i) => {
-        const st = this.status[src.id];
         const linked = this.shelf?.filter((s) => api.linkedTo(s, src.id)).length;
         return html`<a class="card src" href=${href("explore", src.id)}>
           <div class="name">${src.name}</div>
-          <div class="url">${this.describe(src)}</div>
-          <div class="st ${st ? (st.ok ? "ok" : "bad") : ""}">${st ? st.text : "連線中…"}</div>
+          <div class="url">${src.summary ?? src.type}</div>
           <div class="acts">
             <button class="btn sm" title="在書架上顯示連結到這個來源的系列" ?disabled=${linked === 0}
               @click=${(e: Event) => (stop(e), (location.hash = api.shelfOf(src.id)))}>已連結的系列${linked === undefined ? "" : ` ${linked}`}</button>

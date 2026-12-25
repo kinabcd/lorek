@@ -158,3 +158,63 @@ func TestSettingsSuggestAndFields(t *testing.T) {
 		t.Fatalf("unknown type: %d", resp.StatusCode)
 	}
 }
+
+// The list of sources comes from config.json alone: after a restart, showing
+// it, removing a source or saving other settings starts no plugin.
+func TestSourceSummary(t *testing.T) {
+	e := newEnv(t)
+	fake := fakeSuwayomi(t)
+	src := []config.Source{suwa("home", "家裡", fake.URL, true), suwa("nas", "NAS", fake.URL, false)}
+	src[0].Summary = "made up"
+	if resp := e.json("PUT", "/api/sources", src, nil); resp.StatusCode != 200 {
+		t.Fatalf("save: %d", resp.StatusCode)
+	}
+	want := "Suwayomi ・ " + fake.URL + " ・ me"
+	file := filepath.Join(e.data, "config.json")
+	stored, _ := config.Load(file)
+	if got := stored.Sources[0].Summary; got != want {
+		t.Fatalf("stored summary %q, want %q", got, want)
+	}
+
+	// One saved without a summary gets it with the next save of any source.
+	stored.Sources[1].Summary = ""
+	if err := config.Save(file, stored); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, e)
+	idle := func(what string) {
+		t.Helper()
+		for id, h := range e.s.hosts {
+			if h.CachedInfo() != nil {
+				t.Fatalf("%s started plugin %s", what, id)
+			}
+		}
+	}
+	var list []config.Source
+	e.json("GET", "/api/sources", nil, &list)
+	idle("listing")
+	if list[0].Summary != want || list[0].Settings["url"] != keepPassword || list[0].Settings["password"] != keepPassword {
+		t.Fatalf("listed %+v", list[0])
+	}
+	list[0].Name = "新名字"
+	if resp := e.json("PUT", "/api/sources", list, &list); resp.StatusCode != 200 {
+		t.Fatalf("rename: %d", resp.StatusCode)
+	}
+	if resp := e.json("PUT", "/api/config", map[string]any{"novel": stored.Novel, "comic": stored.Comic, "listen": stored.Listen, "maxUploadMB": 512}, nil); resp.StatusCode != 200 {
+		t.Fatalf("other settings: %d", resp.StatusCode)
+	}
+	idle("saving without changed settings")
+	stored, _ = config.Load(file)
+	if s := stored.Sources[0]; s.Name != "新名字" || s.Summary != want || s.Settings["password"] != "secret" || s.Settings["url"] != fake.URL {
+		t.Fatalf("stored %+v", s)
+	}
+
+	list[0].Settings["username"] = "you"
+	if resp := e.json("PUT", "/api/sources", []config.Source{list[1], list[0]}, nil); resp.StatusCode != 200 {
+		t.Fatalf("edit: %d", resp.StatusCode)
+	}
+	stored, _ = config.Load(file)
+	if a, b := stored.Sources[1].Summary, stored.Sources[0].Summary; a != "Suwayomi ・ "+fake.URL+" ・ you" || b != "Suwayomi ・ "+fake.URL {
+		t.Fatalf("summaries %q %q", a, b)
+	}
+}

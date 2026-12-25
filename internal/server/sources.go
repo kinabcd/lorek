@@ -133,25 +133,53 @@ func unmask(list []config.Source, stored []config.Source) []config.Source {
 	return out
 }
 
-// startPlugins asks the plugins of the listed sources for their settings,
-// so that their password fields are known.
-func (s *Server) startPlugins(ctx context.Context, list []config.Source) {
-	var wg sync.WaitGroup
-	seen := map[string]bool{}
-	for _, src := range list {
-		h := s.hosts[src.Type]
-		if h == nil || seen[src.Type] {
+// summarize tells the type of src and its settings that are not secret, or ""
+// while its plugin has not said which those are.
+func (s *Server) summarize(src config.Source) string {
+	secret, known := s.secretFields(src.Type)
+	if !known {
+		return ""
+	}
+	info := s.hosts[src.Type].CachedInfo()
+	name := s.config().SourceTypes[src.Type].Name
+	if name == "" {
+		name = info.Name
+	}
+	if name == "" {
+		name = src.Type
+	}
+	parts := []string{name}
+	for _, f := range info.Settings {
+		v := strings.TrimSpace(src.Settings[f.Key])
+		if v == "" || secret[f.Key] || f.Type == plugin.FieldBool {
 			continue
 		}
-		seen[src.Type] = true
-		wg.Go(func() { h.Info(ctx) })
+		for _, o := range f.Options {
+			if f.Type == plugin.FieldSelect && o.Value == v {
+				v = o.Label
+				break
+			}
+		}
+		parts = append(parts, v)
 	}
-	wg.Wait()
+	return strings.Join(parts, " ・ ")
 }
 
+// sameSettings returns the stored source whose type and settings are those of
+// src, if there is one.
+func sameSettings(src config.Source, stored []config.Source) (config.Source, bool) {
+	for _, o := range stored {
+		if o.ID == src.ID && o.Type == src.Type && maps.Equal(o.Settings, src.Settings) {
+			return o, true
+		}
+	}
+	return config.Source{}, false
+}
+
+// getSources lists the online sources without starting their plugins: until
+// a plugin has run, all the settings of its sources come back hidden.
 func (s *Server) getSources(w http.ResponseWriter, r *http.Request) {
 	list := s.config().Sources
-	s.startPlugins(r.Context(), list)
 	writeJSON(w, http.StatusOK, s.maskSources(list))
 }
 
@@ -320,18 +348,29 @@ func (s *Server) settingFields(w http.ResponseWriter, r *http.Request) {
 // keepPassword and keeping the stored source types. It writes the error
 // response and reports false on failure.
 func (s *Server) saveConfig(ctx context.Context, w http.ResponseWriter, c config.Config) bool {
-	// Masked values are not empty, so this can run before unmasking, and
-	// outside the lock, since it may start plugins.
-	for _, src := range c.Sources {
+	// Outside the lock, since it may start plugins; those of sources whose
+	// settings stay as they are need not run.
+	stored := s.config().Sources
+	c.Sources = unmask(c.Sources, stored)
+	for i, src := range c.Sources {
+		if old, ok := sameSettings(src, stored); ok {
+			c.Sources[i].Summary = old.Summary
+			continue
+		}
+		c.Sources[i].Summary = ""
 		if err := s.checkRequired(ctx, src); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return false
 		}
 	}
+	for i, src := range c.Sources {
+		if src.Summary == "" {
+			c.Sources[i].Summary = s.summarize(src)
+		}
+	}
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	c.SourceTypes = s.cfg.SourceTypes
-	c.Sources = unmask(c.Sources, s.cfg.Sources)
 	if err := c.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return false

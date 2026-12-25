@@ -200,6 +200,9 @@ export interface SourceConfig {
   name: string;
   // stored values of password fields come back as KEEP_PASSWORD
   settings?: Record<string, string>;
+  // the type and the settings that are not secret, written by the server
+  // when the settings are saved
+  summary?: string;
   // added to every series put on the bookshelf from this source
   tags?: string[];
   // the update mode of series put on the bookshelf from this source unless

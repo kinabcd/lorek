@@ -91,6 +91,10 @@ type Source struct {
 	Name string `json:"name"`
 	// Settings are the values of the fields the plugin asks for.
 	Settings map[string]string `json:"settings,omitempty"`
+	// Summary tells the type and the settings that are not secret, for the
+	// list of sources. Lorek writes it when the settings are saved, so that
+	// showing the list does not take the plugin.
+	Summary string `json:"summary,omitempty"`
 	// Tags are added, besides those of the source, to every series put
 	// on the bookshelf from this source.
 	Tags []string `json:"tags,omitempty"`
