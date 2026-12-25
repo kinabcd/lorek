@@ -1,7 +1,7 @@
 import { css, html, LitElement } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { backTo, goBack } from "../router.ts";
-import { dialogOpen } from "./dialog.ts";
+import { isShortcut } from "./dialog.ts";
 import { theme } from "../styles.ts";
 
 export interface Crumb {
@@ -31,10 +31,7 @@ export class LorekNav extends LitElement {
   }
 
   private onKey = (e: KeyboardEvent) => {
-    if (e.key !== "c" || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return;
-    const t = e.composedPath()[0] as HTMLElement | undefined;
-    if (t?.closest?.("input,textarea,select,[contenteditable]") || t?.isContentEditable || dialogOpen()) return;
-    if (this.crumbs.length === 0) return;
+    if (!isShortcut(e, "c") || this.crumbs.length === 0) return;
     // the home icon stands before the first crumb
     const up = this.crumbs.findLast((c) => c.href)?.href ?? "#/";
     e.preventDefault();

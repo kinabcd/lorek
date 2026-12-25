@@ -2,11 +2,11 @@ import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { DownloadJob, RemoteChapter, RemoteSeries } from "../api.ts";
-import { copyDialog, promptCheckDialog, type CheckOption } from "../components/dialog.ts";
+import { copyDialog, isShortcut, promptCheckDialog, type CheckOption } from "../components/dialog.ts";
 import { updateModeChecks, updateModeOfChecks } from "../components/update-mode.ts";
 import { onDownloadEvent, onSeriesEvent } from "../events.ts";
 import { href } from "../router.ts";
-import { theme } from "../styles.ts";
+import { bottomBar, theme } from "../styles.ts";
 import { showError, toast } from "../toast.ts";
 import "../components/cover.ts";
 import "../components/downloads.ts";
@@ -53,6 +53,7 @@ export class LorekRemoteSeries extends LitElement {
 
   static override styles = [
     theme,
+    bottomBar,
     css`
       .detail {
         display: grid;
@@ -181,17 +182,6 @@ export class LorekRemoteSeries extends LitElement {
         opacity: 0.6;
       }
 
-      .pickbar {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-        padding: 10px 14px;
-        margin-top: 20px;
-        border: 1px dashed var(--c-accent);
-        border-radius: 8px;
-        background: color-mix(in srgb, var(--c-accent) 6%, transparent);
-      }
       .job {
         margin-top: 14px;
         padding: 10px 14px;
@@ -273,6 +263,7 @@ export class LorekRemoteSeries extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("keydown", this.onKey);
     api.listDownloads().then((j) => (this.jobs = j), () => {});
     this.unsubscribe.push(
       onDownloadEvent((job) => {
@@ -288,6 +279,7 @@ export class LorekRemoteSeries extends LitElement {
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener("keydown", this.onKey);
     for (const u of this.unsubscribe) u();
     this.unsubscribe = [];
     clearTimeout(this.reloadTimer);
@@ -297,8 +289,7 @@ export class LorekRemoteSeries extends LitElement {
   override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("rid") || changed.has("sid")) {
       this.series = null;
-      this.picking = false;
-      this.picked = new Set();
+      this.unpick();
       this.load(false);
     }
   }
@@ -333,6 +324,30 @@ export class LorekRemoteSeries extends LitElement {
     this.picked = p;
   }
 
+  private unpick = () => {
+    this.picking = false;
+    this.picked = new Set();
+  };
+
+  // Esc drops what is picked.
+  private onKey = (e: KeyboardEvent) => {
+    if (this.picking && isShortcut(e, "Escape")) this.unpick();
+  };
+
+  private renderPickBar(s: RemoteSeries) {
+    const n = this.picked.size;
+    const allOn = n > 0 && s.chapters.every((c) => c.downloaded || this.picked.has(c.id));
+    return html`<div class="bottom-bar"><div class="inner">
+      <span class="count">已選 ${n} 章</span>
+      <button class="btn sm" @click=${() => this.pickWhere(() => !allOn)}>${allOn ? "全不選" : "全選"}</button>
+      <button class="btn sm" title="只選還沒讀的章節" @click=${() => this.pickWhere((c) => !c.finished)}>未讀的</button>
+      <span class="muted hint">點選要下載的章節</span>
+      <div class="grow"></div>
+      <button class="btn sm" ?disabled=${!n} @click=${this.download}>下載${n ? ` ${n}` : ""}</button>
+      <button class="btn sm primary" title="取消選取（Esc）" @click=${this.unpick}>取消選取</button>
+    </div></div>`;
+  }
+
   private pickWhere(test: (c: RemoteChapter) => boolean) {
     this.picked = new Set(this.series!.chapters.filter((c) => !c.downloaded && test(c)).map((c) => c.id));
   }
@@ -359,8 +374,7 @@ export class LorekRemoteSeries extends LitElement {
       const res = await api.startDownload(this.rid, this.sid, ids);
       const fresh = res.jobs.filter((job) => !this.jobs.some((j) => j.id === job.id));
       this.jobs = [...this.jobs, ...fresh];
-      this.picking = false;
-      this.picked = new Set();
+      this.unpick();
       toast(`已加入下載佇列：${res.jobs.reduce((n, j) => n + j.total, 0)} 章`);
       this.load(false);
     } catch (e) {
@@ -556,7 +570,7 @@ export class LorekRemoteSeries extends LitElement {
         <div class="grow"></div>
         <lorek-downloads></lorek-downloads>
       </div>
-      <div class="wrap">
+      <div class="wrap ${this.picking ? "with-bar" : ""}">
         <div class="detail">
           <lorek-cover .name=${s.name} .src=${api.remoteCoverURL(this.rid, this.sid)}></lorek-cover>
           <div class="info">
@@ -592,19 +606,6 @@ export class LorekRemoteSeries extends LitElement {
           </div>
         </div>
         ${this.renderJobs()}
-        ${this.picking
-          ? html`<div class="pickbar">
-              <b>選擇要下載的章節</b>
-              <button class="btn sm" @click=${() => this.pickWhere(() => true)}>全選</button>
-              <button class="btn sm" @click=${() => this.pickWhere((c) => !c.finished)}>未讀的</button>
-              <button class="btn sm" @click=${() => (this.picked = new Set())}>清除</button>
-              <div class="grow"></div>
-              <button class="btn sm" @click=${() => (this.picking = false)}>取消</button>
-              <button class="btn sm primary" ?disabled=${!this.picked.size} @click=${this.download}>
-                下載 ${this.picked.size} 章
-              </button>
-            </div>`
-          : ""}
         <div class="listbar">
           <span class="muted">${s.chapters.length} 章${groups.length > 1 ? `・${groups.length} ${bookWord(s)}` : ""}</span>
           <div class="grow"></div>
@@ -639,7 +640,8 @@ export class LorekRemoteSeries extends LitElement {
         )}
         ${groups.length ? "" : html`<div class="card vol"><div class="empty">來源沒有章節</div></div>`}
         <p class="hint">在章節上按右鍵（長按）可切換已讀。</p>
-      </div>`;
+      </div>
+      ${this.picking ? this.renderPickBar(s) : ""}`;
   }
 }
 

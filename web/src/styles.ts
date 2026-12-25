@@ -281,3 +281,47 @@ export const theme = css`
     }
   }
 `;
+
+// The bar at the bottom of the screen with the actions of a mode of the page,
+// such as picking: <div class="bottom-bar"><div class="inner">…. The page
+// takes "with-bar" on its wrap to leave room for it.
+export const bottomBar = css`
+  .bottom-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    background: var(--c-surface);
+    border-top: 1px solid var(--c-border);
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.12);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .bottom-bar .inner {
+    max-width: 1200px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 16px;
+  }
+  .bottom-bar .hint {
+    font-size: 12px;
+  }
+  .bottom-bar .count {
+    font-weight: 600;
+  }
+  .wrap.with-bar {
+    padding-bottom: calc(160px + env(safe-area-inset-bottom));
+  }
+  @media (max-width: 700px) {
+    .bottom-bar .inner {
+      gap: 6px;
+      padding: 8px 12px;
+    }
+    .bottom-bar .hint {
+      display: none;
+    }
+  }
+`;

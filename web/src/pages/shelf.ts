@@ -2,13 +2,14 @@ import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { Kind, Summary } from "../api.ts";
+import { confirmDialog, isShortcut } from "../components/dialog.ts";
 import { openMerge } from "../components/merge-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { loadConfig } from "../config.ts";
 import { onSeriesEvent } from "../events.ts";
 import { currentRoute, href, navigate, replaceRoute, replaceURL } from "../router.ts";
-import { theme } from "../styles.ts";
-import { showError } from "../toast.ts";
+import { bottomBar, theme } from "../styles.ts";
+import { showError, toast } from "../toast.ts";
 import "../components/cover.ts";
 import "../components/downloads.ts";
 import "../components/nav.ts";
@@ -79,13 +80,16 @@ export class LorekShelf extends LitElement {
   // null until the defaults are known
   @state() accessor tagFilter: TagFilter | null = loadTagFilter();
   @state() accessor tagDefaults: TagFilter = { include: [], exclude: [] };
-  // Selecting picks series instead of opening them, to merge them.
+  // Selecting picks series instead of opening them, to merge or delete them.
   @state() accessor selecting = false;
   // the picked series IDs, in the order picked
   @state() accessor picked: string[] = [];
+  // the picked series are being deleted
+  @state() accessor deleting = false;
 
   static override styles = [
     theme,
+    bottomBar,
     css`
       .head {
         display: flex;
@@ -182,20 +186,6 @@ export class LorekShelf extends LitElement {
         outline: 3px solid var(--c-accent);
         outline-offset: 2px;
         border-radius: 6px;
-      }
-      .pickbar {
-        position: fixed;
-        left: 50%;
-        transform: translateX(-50%);
-        bottom: calc(18px + env(safe-area-inset-bottom));
-        z-index: 30;
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        padding: 10px 14px;
-        border-radius: 12px;
-        box-shadow: 0 6px 18px var(--c-shadow);
-        white-space: nowrap;
       }
       .book .meta .where {
         overflow: hidden;
@@ -312,6 +302,7 @@ export class LorekShelf extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("keydown", this.onKey);
     this.load();
     loadConfig().then(
       (c) => {
@@ -327,6 +318,7 @@ export class LorekShelf extends LitElement {
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener("keydown", this.onKey);
     this.unsubscribe?.();
     clearTimeout(this.reloadTimer);
     super.disconnectedCallback();
@@ -395,7 +387,13 @@ export class LorekShelf extends LitElement {
     this.picked = [];
   }
 
+  // Esc drops what is picked.
+  private onKey = (e: KeyboardEvent) => {
+    if (this.selecting && !this.deleting && isShortcut(e, "Escape")) this.setSelecting(false);
+  };
+
   private togglePick(id: string) {
+    if (this.deleting) return;
     this.picked = this.picked.includes(id) ? this.picked.filter((x) => x !== id) : [...this.picked, id];
   }
 
@@ -407,6 +405,42 @@ export class LorekShelf extends LitElement {
     if (!s) return;
     this.setSelecting(false);
     navigate("series", s.id);
+  }
+
+  // deletePicked deletes the picked series after asking; those that cannot be
+  // deleted stay picked.
+  private async deletePicked() {
+    const list = this.list ?? [];
+    const series = this.picked.map((id) => list.find((s) => s.id === id)).filter((s): s is Summary => !!s);
+    if (!series.length) return;
+    const shown = series.slice(0, 10).map((s) => `・${s.name}`);
+    if (series.length > shown.length) shown.push(`⋯⋯還有 ${series.length - shown.length} 個`);
+    const ok = await confirmDialog(
+      `刪除 ${series.length} 個系列？`,
+      `整個資料夾（包含所有內容與閱讀進度）都會刪除，無法復原。\n\n${shown.join("\n")}`,
+      { ok: `刪除 ${series.length} 個系列`, danger: true },
+    );
+    if (!ok) return;
+    this.deleting = true;
+    const failed: string[] = [];
+    const left: string[] = [];
+    for (const s of series) {
+      try {
+        await api.deleteSeries(s.id);
+      } catch (e) {
+        failed.push(`${s.name}：${e instanceof Error ? e.message : String(e)}`);
+        left.push(s.id);
+      }
+    }
+    await this.load();
+    this.deleting = false;
+    if (failed.length) {
+      this.picked = left;
+      showError(new Error(`${series.length - failed.length} 個已刪除，${failed.length} 個失敗：\n${failed.join("\n")}`));
+    } else {
+      this.setSelecting(false);
+      toast(`已刪除 ${series.length} 個系列`);
+    }
   }
 
   private async newSeries() {
@@ -548,10 +582,10 @@ export class LorekShelf extends LitElement {
               <a class="btn ghost" href=${href("explore")}>🧭<span class="d-only">&nbsp;探索</span></a>
               <a class="btn ghost" href=${href("settings")}>⚙<span class="d-only">&nbsp;設定</span></a>`}
       </div>
-      <div class="wrap" style=${this.selecting ? "padding-bottom:96px" : ""}>
+      <div class="wrap ${this.selecting ? "with-bar" : ""}">
         <div class="head">
           <h1 class="grow">書架</h1>
-          <button class="btn ${this.selecting ? "primary" : ""}" title="選取多個系列合併" @click=${() => this.setSelecting(!this.selecting)}>
+          <button class="btn ${this.selecting ? "primary" : ""}" title="選取系列來合併或刪除" ?disabled=${this.deleting} @click=${() => this.setSelecting(!this.selecting)}>
             ${this.selecting ? "完成選取" : "☑ 選取"}
           </button>
           <button class="btn primary d-only" @click=${this.newSeries}>＋ 新增系列</button>
@@ -599,11 +633,14 @@ export class LorekShelf extends LitElement {
               </div>`}
       </div>
       ${this.selecting
-        ? html`<div class="card pickbar">
-            <span>已選 ${this.picked.length} 個系列</span>
-            <button class="btn primary" ?disabled=${this.picked.length < 2} title="把選取的系列合併為一個" @click=${this.merge}>合併…</button>
-            <button class="btn ghost" @click=${() => this.setSelecting(false)}>取消</button>
-          </div>`
+        ? html`<div class="bottom-bar"><div class="inner">
+            <span class="count" role="status">${this.deleting ? "刪除中…" : `已選 ${this.picked.length} 個系列`}</span>
+            <span class="muted hint">點選系列，選兩個以上可以合併</span>
+            <div class="grow"></div>
+            <button class="btn sm" ?disabled=${this.deleting || this.picked.length < 2} title="把選取的系列合併為一個" @click=${this.merge}>合併…</button>
+            <button class="btn sm danger" ?disabled=${this.deleting || !this.picked.length} @click=${this.deletePicked}>刪除${this.picked.length ? ` ${this.picked.length}` : ""}</button>
+            <button class="btn sm primary" title="取消選取（Esc）" ?disabled=${this.deleting} @click=${() => this.setSelecting(false)}>取消選取</button>
+          </div></div>`
         : html`<button class="fab m-only" title="新增系列" @click=${this.newSeries}>＋</button>`}
       ${this.sheet ? this.renderSheet() : ""}`;
   }

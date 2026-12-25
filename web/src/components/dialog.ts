@@ -11,6 +11,14 @@ export function dialogOpen(): boolean {
   return openDialogs > 0;
 }
 
+// isShortcut reports whether e is key pressed alone as a shortcut of the
+// page: not while typing, nor with a dialog open.
+export function isShortcut(e: KeyboardEvent, key: string): boolean {
+  if (e.key !== key || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.defaultPrevented) return false;
+  const t = e.composedPath()[0] as HTMLElement | undefined;
+  return !t?.closest?.("input:not([type=checkbox]),textarea,select,[contenteditable]") && !t?.isContentEditable && !dialogOpen();
+}
+
 @customElement("lorek-dialog")
 export class LorekDialog extends LitElement {
   @property()

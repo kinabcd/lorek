@@ -2,11 +2,11 @@ import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, SourceType, Summary } from "../api.ts";
-import { confirmCheckDialog, confirmDialog } from "../components/dialog.ts";
+import { confirmCheckDialog, confirmDialog, isShortcut } from "../components/dialog.ts";
 import { updateModeChecks, updateModeOfChecks } from "../components/update-mode.ts";
 import { openSourceForm } from "../components/source-form.ts";
 import { href } from "../router.ts";
-import { theme } from "../styles.ts";
+import { bottomBar, theme } from "../styles.ts";
 import { onSeriesEvent } from "../events.ts";
 import { showError, toast } from "../toast.ts";
 import "../components/cover.ts";
@@ -71,6 +71,7 @@ export class LorekExplore extends LitElement {
 
   static override styles = [
     theme,
+    bottomBar,
     css`
       .controls {
         display: flex;
@@ -157,24 +158,6 @@ export class LorekExplore extends LitElement {
         outline: 3px solid var(--c-accent);
         outline-offset: 2px;
         border-radius: 6px;
-      }
-      .pickbar {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        z-index: 30;
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 8px;
-        padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-        background: var(--c-surface);
-        border-top: 1px solid var(--c-border);
-        box-shadow: 0 -6px 18px var(--c-shadow);
-      }
-      .pickbar-space {
-        height: 70px;
       }
       .badge.local {
         background: var(--c-ok-bg);
@@ -296,6 +279,7 @@ export class LorekExplore extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     document.title = "探索 - Lorek";
+    window.addEventListener("keydown", this.onKey);
     this.loadSources();
     // Series added to or removed from the bookshelf change the 書架 marks.
     this.unsubscribe = onSeriesEvent((ev) => {
@@ -306,6 +290,7 @@ export class LorekExplore extends LitElement {
   }
 
   override disconnectedCallback(): void {
+    window.removeEventListener("keydown", this.onKey);
     this.unsubscribe?.();
     clearTimeout(this.linksTimer);
     super.disconnectedCallback();
@@ -528,6 +513,15 @@ export class LorekExplore extends LitElement {
     </a>`;
   }
 
+  private unpick = () => {
+    if (!this.adding) this.selected = null;
+  };
+
+  // Esc drops what is picked.
+  private onKey = (e: KeyboardEvent) => {
+    if (this.selected && isShortcut(e, "Escape")) this.unpick();
+  };
+
   private togglePick(id: string) {
     const s = new Set(this.selected);
     if (s.has(id)) s.delete(id);
@@ -587,14 +581,15 @@ export class LorekExplore extends LitElement {
     if (!sel) return "";
     const all = this.pickable();
     const allOn = all.length > 0 && all.every((id) => sel.has(id));
-    return html`<div class="pickbar-space"></div>
-      <div class="pickbar">
-        <span class="grow">${this.adding || `已選 ${sel.size} 部`}</span>
+    return html`<div class="bottom-bar"><div class="inner">
+        <span class="count" role="status">${this.adding || `已選 ${sel.size} 部`}</span>
         <button class="btn sm" ?disabled=${!!this.adding || !all.length}
           @click=${() => (this.selected = allOn ? new Set() : new Set([...sel, ...all]))}>${allOn ? "全不選" : "全選已載入"}</button>
-        <button class="btn sm" ?disabled=${!!this.adding} @click=${() => (this.selected = null)}>取消</button>
-        <button class="btn sm primary" ?disabled=${!!this.adding || !sel.size} @click=${this.addPicked}>加入書架…</button>
-      </div>`;
+        <span class="muted hint">點選要加入書架的作品</span>
+        <div class="grow"></div>
+        <button class="btn sm" ?disabled=${!!this.adding || !sel.size} @click=${this.addPicked}>加入書架…</button>
+        <button class="btn sm primary" title="取消選取（Esc）" ?disabled=${!!this.adding} @click=${this.unpick}>取消選取</button>
+      </div></div>`;
   }
 
   private pickChip() {
@@ -759,7 +754,7 @@ export class LorekExplore extends LitElement {
       return html`${top}<div class="empty">找不到這個線上來源。<br /><br /><a class="btn" href=${href("explore")}>回探索</a></div>`;
     }
     return html`${top}
-      <div class="wrap">
+      <div class="wrap ${this.selected ? "with-bar" : ""}">
         <h1>${src?.name ?? ""}</h1>
         ${this.renderControls()}
         ${this.error ? html`<div class="error" style="margin-bottom:12px">${this.error}</div>` : ""}
