@@ -12,7 +12,7 @@ import { updateModeSeg } from "../components/update-mode.ts";
 import { decodeName, encodeName } from "../components/series-form.ts";
 import type { LorekTagsInput } from "../components/tags-input.ts";
 import { onSeriesEvent } from "../events.ts";
-import { href, navigate, replaceRoute, replaceURL } from "../router.ts";
+import { backTo, href, navigate, replaceRoute, replaceURL } from "../router.ts";
 import { bottomBar, theme } from "../styles.ts";
 import { showError, toast } from "../toast.ts";
 import "../components/cover.ts";
@@ -499,7 +499,7 @@ export class LorekSeriesPage extends LitElement {
       if (ev.op === "delete") {
         this.series = null; // nothing left to save
         toast("系列已被刪除或改名");
-        navigate();
+        this.toShelf();
         return;
       }
       clearTimeout(this.reloadTimer);
@@ -1311,6 +1311,12 @@ export class LorekSeriesPage extends LitElement {
     }
   }
 
+  // toShelf leaves a series that is gone for the bookshelf, as it was left
+  // when the series was opened from there: with its filter and search.
+  private toShelf() {
+    if (!backTo("#/")) navigate();
+  }
+
   private async deleteSeries() {
     const ok = await confirmDialog(`刪除系列「${this.series!.name}」？`, "整個資料夾（包含所有內容與閱讀進度）都會刪除，無法復原。", { ok: "刪除", danger: true });
     if (!ok) return;
@@ -1319,7 +1325,7 @@ export class LorekSeriesPage extends LitElement {
       await this.saving;
       await api.deleteSeries(this.sid);
       this.series = null;
-      navigate();
+      this.toShelf();
     } catch (e) {
       this.busy = false;
       showError(e);
