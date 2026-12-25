@@ -255,6 +255,7 @@ func TestCleanupLeftovers(t *testing.T) {
 	tree(t, dir, map[string][]byte{
 		"a/.series.json.tmp-1234":   []byte("x"),
 		"a/-/.第1話.old-abcd/001.jpg": []byte("x"),
+		"a/-/第1話/001.jpg":           imageBytes(t, "jpg", 2, 2),
 		"a/-/.第2話.cbz.tmp-abcd":     []byte("x"),
 		"a/-/第3話/001.jpg":           imageBytes(t, "jpg", 2, 2),
 		"a/-/.keep":                 []byte("x"),
@@ -273,6 +274,34 @@ func TestCleanupLeftovers(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, kept)); err != nil {
 			t.Errorf("%s removed", kept)
 		}
+	}
+}
+
+// A write stopped between moving the old chapter aside and putting the new one
+// in its place leaves only hidden directories: the old one comes back.
+func TestCleanupRestoresOld(t *testing.T) {
+	dir := t.TempDir()
+	page := imageBytes(t, "jpg", 2, 2)
+	tree(t, dir, map[string][]byte{
+		"a/-/.第1話.old-abcd/001.jpg": page,
+		"a/-/.第1話.tmp-1234/001.jpg": []byte("new"),
+	})
+	l, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got, err := os.ReadFile(filepath.Join(dir, "a/-/第1話/001.jpg"))
+	if err != nil || !bytes.Equal(got, page) {
+		t.Fatalf("old chapter not restored: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "a/-"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("leftovers: %v %v", entries, err)
+	}
+	s, err := l.Series("a")
+	if err != nil || len(s.Books) != 1 || len(s.Books[0].Units) != 1 {
+		t.Fatalf("series %+v %v", s, err)
 	}
 }
 

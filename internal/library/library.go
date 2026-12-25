@@ -218,7 +218,8 @@ func (l *Library) isFile(rel string, e fs.DirEntry) bool {
 }
 
 // cleanup removes ".*.tmp-*" and ".*.old-*" entries left by an interrupted
-// write, down to the chapter level.
+// write, down to the chapter level. An old directory whose replacement never
+// took its place is the only copy, so it gets its name back instead.
 func (l *Library) cleanup() {
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
@@ -230,6 +231,9 @@ func (l *Library) cleanup() {
 			name := e.Name()
 			rel := join(dir, name)
 			if strings.HasPrefix(name, ".") && (strings.Contains(name, ".tmp-") || strings.Contains(name, ".old-")) {
+				if l.restoreOld(dir, name) {
+					continue
+				}
 				if err := l.root.RemoveAll(rel); err != nil {
 					slog.Warn("remove leftover", "path", rel, "err", err)
 				} else {
@@ -243,6 +247,32 @@ func (l *Library) cleanup() {
 		}
 	}
 	walk(".", 0)
+}
+
+// restoreOld gives the directory name, moved aside by fsutil.OldName, its own
+// name back when nothing has that name. It reports whether name must be kept:
+// also when it could not be renamed.
+func (l *Library) restoreOld(dir, name string) bool {
+	i := strings.LastIndex(name, ".old-")
+	if i <= 1 {
+		return false
+	}
+	old, rel := join(dir, name), join(dir, name[1:i])
+	if fi, err := l.root.Lstat(old); err != nil || !fi.IsDir() {
+		return false
+	}
+	if _, err := l.root.Lstat(rel); err == nil {
+		return false
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("restore leftover", "path", old, "err", err)
+		return true
+	}
+	if err := l.root.Rename(old, rel); err != nil {
+		slog.Warn("restore leftover", "path", old, "err", err)
+	} else {
+		slog.Info("restored leftover", "path", rel)
+	}
+	return true
 }
 
 // join joins slash-separated path segments relative to the root.

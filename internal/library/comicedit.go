@@ -248,7 +248,7 @@ func (l *Library) rebuildDir(rel string, plan []PlanItem, uploads map[string]Upl
 		}
 	}
 	// swap: old -> .old-*, tmp -> rel, remove old; so rel
-	// never holds half a chapter
+	// never holds half a chapter. Stopped in between, cleanup puts old back
 	old := dir + fsutil.OldName(name)
 	if err := l.root.Rename(rel, old); err != nil {
 		return fail(err)
