@@ -15,7 +15,7 @@ import (
 
 // TempName returns the hidden temporary name used while writing name, e.g.
 // ".series.json.tmp-3f2a9c1b". Names starting with "." are skipped by the
-// library scanner, and leftovers are removed at startup (spec §2.4).
+// library scanner, and leftovers are removed at startup.
 func TempName(name string) string {
 	return "." + name + ".tmp-" + randHex()
 }

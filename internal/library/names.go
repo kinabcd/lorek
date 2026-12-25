@@ -8,13 +8,13 @@ import (
 )
 
 // MaxNameBytes is the longest escaped file name EncodeName accepts. It leaves
-// room for ".md"/".cbz" and the temporary-file suffixes (spec §2.3).
+// room for ".md"/".cbz" and the temporary-file suffixes.
 const MaxNameBytes = 240
 
 var ErrInvalidName = errors.New("invalid name")
 
 // EncodeName turns a display name into a file name, escaping the characters
-// that cannot appear in one as %XX (spec §2.3).
+// that cannot appear in one as %XX.
 func EncodeName(display string) (string, error) {
 	s := strings.TrimSpace(display)
 	if s == "" {
@@ -125,7 +125,8 @@ func validID(id string) bool {
 	return !strings.ContainsAny(id, "/\\\x00")
 }
 
-// hidden reports whether a file name is skipped by the scanner (spec §2.1).
+// hidden reports whether a file name is skipped by the scanner: one
+// that starts with ".", as temporary files do, or with "_".
 func hidden(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }

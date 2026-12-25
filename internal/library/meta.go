@@ -41,7 +41,8 @@ const (
 // coverExts lists the cover file extensions in lookup order.
 var coverExts = []string{"jpg", "jpeg", "png", "webp", "avif", "gif"}
 
-// Meta is series.json (spec §3.2).
+// Meta is series.json, in the folder of a series: what is known of the
+// series besides its files.
 type Meta struct {
 	Version int `json:"version"`
 	// Type is the type of the books not listed in BookTypes.
@@ -71,7 +72,8 @@ type Meta struct {
 	UpdatedAt time.Time `json:"updatedAt,omitzero"`
 }
 
-// Order is the manual ordering of books and units (spec §2.2).
+// Order is the manual ordering of books, and of units by book ID. What it
+// does not list comes after, in natural order.
 type Order struct {
 	Books []string            `json:"books,omitempty"`
 	Units map[string][]string `json:"units,omitempty"`
@@ -144,7 +146,8 @@ func cleanList(items []string) []string {
 	return out
 }
 
-// Progress is progress.json (spec §3.3).
+// Progress is progress.json, in the folder of a series: where the reader
+// is, and the units finished by book ID.
 type Progress struct {
 	Version   int                 `json:"version"`
 	Book      string              `json:"book"`
@@ -201,7 +204,8 @@ func writeJSON(root *os.Root, name string, v any) error {
 	return fsutil.WriteJSONIn(root, name, v)
 }
 
-// comicInfoXML holds the ComicInfo.xml fields used as fallbacks (spec §3.4).
+// comicInfoXML holds the ComicInfo.xml fields used for a comic without
+// series.json.
 type comicInfoXML struct {
 	Series  string `xml:"Series"`
 	Writer  string `xml:"Writer"`

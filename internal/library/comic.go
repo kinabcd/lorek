@@ -140,7 +140,7 @@ func (l *Library) openZip(rel string) (*zip.Reader, func(), error) {
 	return z, func() { f.Close() }, nil
 }
 
-// zipPages returns the image entries of a cbz in natural order (spec §2.1).
+// zipPages returns the image entries of a cbz in natural order.
 func zipPages(z *zip.Reader) []*zip.File {
 	var files []*zip.File
 	for _, zf := range z.File {

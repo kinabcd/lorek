@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// NaturalLess orders names naturally (spec §2.2): runs of digits, including
-// decimals such as "12.5" and Chinese numerals such as "十二", compare by
-// value; everything else compares as text.
+// NaturalLess orders names naturally: runs of digits, including decimals such
+// as "12.5" and Chinese numerals such as "十二", compare by value; everything
+// else compares as text.
 func NaturalLess(a, b string) bool {
 	return NaturalCompare(a, b) < 0
 }

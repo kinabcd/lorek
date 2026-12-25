@@ -5,7 +5,8 @@
 //
 //	"sourceTypes": {"builtin": {"command": "/usr/lib/lorek/lorek-sources"}}
 //
-// and talks to it over the standard input and output (docs/source-plugin.md).
+// and talks to it over the standard input and output, in the protocol of
+// pkg/plugin.
 package main
 
 import (

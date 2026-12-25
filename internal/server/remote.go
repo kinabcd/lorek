@@ -25,7 +25,7 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// Online sources (spec §8): browsing, reading with progress kept under
+// Online sources: browsing, reading with progress kept under
 // <data>/online/<source>/<series>.json, and downloading into contents.
 
 // keepPassword stands for a stored password in GET /api/config, so the
@@ -276,7 +276,7 @@ type remoteState struct {
 	// Books has the titles of its books by ID, as of the last check, when
 	// it has several.
 	Books map[string]string `json:"books,omitempty"`
-	// Automatic update (spec §8.5): the chapters known at the last check.
+	// Automatic update: the chapters known at the last check.
 	Known      []string  `json:"known,omitempty"`
 	Checked    time.Time `json:"checked,omitzero"` // last successful check
 	Tried      time.Time `json:"tried,omitzero"`   // last check, failed or not

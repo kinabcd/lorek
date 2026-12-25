@@ -1,5 +1,5 @@
-// Hash routing (spec §5.1). A route is the part of location.hash after "#/",
-// split into decoded path segments plus the query string.
+// Hash routing. A route is the part of location.hash after "#/", split into
+// decoded path segments plus the query string.
 
 export interface Route {
   // decoded path segments, e.g. ["series", "範例小說"]
@@ -25,9 +25,8 @@ export function currentRoute(): Route {
   return { parts, query };
 }
 
-// href builds a hash link from raw path segments, encoding each of them.
-// File names may contain "%" escapes (spec §2.3), so every segment must be
-// encoded again here.
+// href builds a hash link from raw path segments, encoding each of them. File
+// names may contain "%" escapes, so every segment must be encoded again here.
 export function href(...parts: string[]): string {
   return "#/" + parts.map(encodeURIComponent).join("/");
 }

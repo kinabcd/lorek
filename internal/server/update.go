@@ -13,11 +13,11 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// Automatic update (spec §8.5): every series downloaded from an online
-// source is checked every AutoUpdateHours, unless its update mode is off.
-// That brings the chapter list up to date; in mode download, the chapters
-// that appeared since the last check are downloaded too. The chapters known
-// at the first download, or at the first check, are the starting point.
+// Automatic update: every series downloaded from an online source is checked
+// every AutoUpdateHours, unless its update mode is off. That brings the
+// chapter list up to date; in mode download, the chapters that appeared since
+// the last check are downloaded too. The chapters known at the first download,
+// or at the first check, are the starting point.
 
 // updateTick is how often the updater looks for series that are due.
 const updateTick = 10 * time.Minute

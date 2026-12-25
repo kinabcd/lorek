@@ -1,6 +1,6 @@
-// Package source defines the read-only interface shared by every place
-// series can come from (spec §7): the local contents directory and online
-// sources such as Suwayomi servers (spec §8).
+// Package source defines the read-only interface shared by every place series
+// can come from: the local contents directory and online sources such as
+// Suwayomi servers.
 package source
 
 import (

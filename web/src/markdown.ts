@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 
-// renderMarkdown turns a novel unit into sanitized HTML (spec §5.3).
+// renderMarkdown turns a novel unit into sanitized HTML.
 // Relative image paths are resolved against assetBase, the asset URL of the
 // book; links to other sites open in a new tab. With deferred, their address
 // is put in data-src instead of src, for showImage.
@@ -17,7 +17,7 @@ export function renderMarkdown(src: string, assetBase: string, deferred = false)
 }
 
 // prepare turns plain text without blank-line paragraphs into one paragraph
-// per line, so text files read as intended (spec §5.3).
+// per line, so text files read as intended.
 function prepare(src: string): string {
   const text = src.replace(/\r\n?/g, "\n");
   const lines = text.split("\n").filter((l) => l.trim() !== "");

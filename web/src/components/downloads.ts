@@ -29,8 +29,8 @@ export function jobProgress(j: DownloadJob): number {
 
 const stateLabel: Record<DownloadJob["state"], string> = { queued: "排隊中", running: "下載中", waiting: "等待重試", failed: "失敗", done: "完成", cancelled: "已取消" };
 
-// The download indicator of the top bars (spec §8.4): hidden until something
-// downloads, then a progress button that opens the list of jobs.
+// The download indicator of the top bars: hidden until something downloads,
+// then a progress button that opens the list of jobs.
 @customElement("lorek-downloads")
 export class LorekDownloads extends LitElement {
   @state() accessor jobs: DownloadJob[] = [];

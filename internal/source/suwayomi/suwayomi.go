@@ -1,6 +1,5 @@
 // Package suwayomi is an online source backed by a Suwayomi server
-// (https://github.com/Suwayomi/Suwayomi-Server), read through its GraphQL
-// API (spec §8).
+// (https://github.com/Suwayomi/Suwayomi-Server), read through its GraphQL API.
 package suwayomi
 
 import (

@@ -15,9 +15,9 @@ import (
 	"github.com/kinabcd/lorek/pkg/plugin"
 )
 
-// Settings of online sources (spec §8.1). The source types, which name the
-// plugin programs, come only from config.json: the API never returns or
-// changes them. Values of password fields come back as keepPassword.
+// Settings of online sources. The source types, which name the plugin
+// programs, come only from config.json: the API never returns or changes them.
+// Values of password fields come back as keepPassword.
 
 // testTimeout covers starting a plugin and its first request.
 const testTimeout = 60 * time.Second
@@ -152,7 +152,7 @@ func (s *Server) getSources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.maskSources(list))
 }
 
-// putSources replaces the list of online sources (spec §8.1).
+// putSources replaces the list of online sources.
 func (s *Server) putSources(w http.ResponseWriter, r *http.Request) {
 	var list []config.Source
 	if !decode(w, r, &list) {

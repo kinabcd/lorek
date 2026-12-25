@@ -1,4 +1,4 @@
-// Package server serves the HTTP API (spec §4.4) and the embedded frontend.
+// Package server serves the HTTP API, under /api/, and the embedded frontend.
 package server
 
 import (
@@ -121,7 +121,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// writeError writes {"error": msg} (spec §4.4).
+// writeError writes {"error": msg}, the body of every failed API request.
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }

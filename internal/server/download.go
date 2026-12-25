@@ -27,9 +27,9 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// Downloads copy chapters of an online series into the bookshelf (spec
-// §8.4): comic chapters as cbz files, novel chapters as markdown with their
-// images. Jobs run one at a time, in order; a job fills one bookshelf book.
+// Downloads copy chapters of an online series into the bookshelf: comic
+// chapters as cbz files, novel chapters as markdown with their images. Jobs
+// run one at a time, in order; a job fills one bookshelf book.
 
 const keepJobs = 30
 
@@ -345,7 +345,7 @@ func (s *Server) startDownload(w http.ResponseWriter, r *http.Request, rm *remot
 		return
 	}
 	if st := s.readState(rm.cfg.ID, sid); st.Checked.IsZero() {
-		// New chapters are the ones added after this (spec §8.5).
+		// New chapters are the ones added after this.
 		s.markChecked(rm.cfg.ID, sid, d)
 	}
 	var jobs []Job

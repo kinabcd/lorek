@@ -8,8 +8,8 @@ import { norm, type RemotePick } from "./remote-picker.ts";
 import { updateModeField } from "./update-mode.ts";
 
 // The dialog that links a book of a bookshelf comic, not linked yet, to a
-// series of an online source (spec §8.6); to switch sources the book is
-// unlinked first. onDone receives the result, or null when cancelled.
+// series of an online source; to switch sources the book is unlinked first.
+// onDone receives the result, or null when cancelled.
 @customElement("lorek-relink")
 export class LorekRelink extends LitElement {
   @property({ attribute: false }) accessor series!: Series;

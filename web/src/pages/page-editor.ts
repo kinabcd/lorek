@@ -25,7 +25,7 @@ interface Item {
 
 const imageTypes = /^image\/(jpeg|png|webp|gif|avif)$/;
 
-// The comic page editor (spec §6.3). Changes stay in the page until saved.
+// The comic page editor. Changes stay in the page until saved.
 @customElement("lorek-page-editor")
 export class LorekPageEditor extends LitElement {
   @property() accessor sid = "";

@@ -9,7 +9,7 @@ import "./tags-input.ts";
 
 const idPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-// The add/edit dialog of an online source (spec §8.1). The fields come from
+// The add/edit dialog of an online source. The fields come from
 // the plugin of the source's type. It saves the whole list through
 // PUT /api/sources; onDone receives the saved list, or null when cancelled.
 @customElement("lorek-source-form")

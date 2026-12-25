@@ -1,5 +1,5 @@
-// Package pluginhost runs source plugins (docs/source-plugin.md) and serves
-// each of their instances as a source.Online.
+// Package pluginhost runs source plugins, programs that speak the protocol
+// of pkg/plugin, and serves each of their instances as a source.Online.
 //
 // A plugin process starts when one of its instances is first used. Each
 // instance is opened on first use and closed after it has been idle for the

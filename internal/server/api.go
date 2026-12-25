@@ -466,8 +466,8 @@ func (s *Server) getArticle(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// the content goes through the Source interface (spec §7); the ETag
-	// for If-Match comes from the library
+	// the content goes through the Source interface; the ETag for If-Match
+	// comes from the library
 	a, err := s.lib.Article(sid, bid, uid)
 	if err != nil {
 		fail(w, err)

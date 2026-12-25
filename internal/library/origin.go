@@ -11,8 +11,8 @@ import (
 	"github.com/kinabcd/lorek/internal/fsutil"
 )
 
-// Origin links a book to a series of an online source (spec §8): the
-// chapters downloaded from there go into that book.
+// Origin links a book to a series of an online source: the chapters downloaded
+// from there go into that book.
 type Origin struct {
 	Source string `json:"source"` // config source ID
 	ID     string `json:"id"`     // series ID in that source
@@ -23,7 +23,7 @@ type Origin struct {
 	// from it.
 	Units map[string]string `json:"units,omitempty"`
 	// NoAutoUpdate leaves the book out of the automatic check for new
-	// chapters (spec §8.5).
+	// chapters.
 	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
 	// NoAutoDownload has that check only update Chapters, not download.
 	NoAutoDownload bool `json:"noAutoDownload,omitempty"`
@@ -41,9 +41,9 @@ func (o *Origin) IsHidden(id string) bool {
 	return o != nil && slices.Contains(o.Hidden, id)
 }
 
-// Follow links a series to an online series (spec §8.5): a volume that
-// appears there later becomes a new book, linked to it, and all its
-// chapters are downloaded, unless told not to. The books are linked one by one with Origin.
+// Follow links a series to an online series: a volume that appears there later
+// becomes a new book, linked to it, and all its chapters are downloaded,
+// unless told not to. The books are linked one by one with Origin.
 type Follow struct {
 	Source string `json:"source"`
 	ID     string `json:"id"`

@@ -35,7 +35,8 @@ func encode(display string) (string, error) {
 	return name, nil
 }
 
-// taken reports whether dir already holds name, ignoring case (spec §2.3).
+// taken reports whether dir already holds name, ignoring case, as some file
+// systems do.
 func (l *Library) taken(dir, name string) bool {
 	entries, err := l.readDir(dir)
 	if err != nil {
@@ -221,7 +222,7 @@ func (l *Library) SaveMeta(sid string, e EditableMeta) (*Series, error) {
 	return l.done(sid)
 }
 
-// SaveOrder writes the manual order of books and units (spec §2.2).
+// SaveOrder writes the manual order of books and units.
 func (l *Library) SaveOrder(sid string, o Order) (*Series, error) {
 	unlock := l.lock(sid)
 	defer unlock()

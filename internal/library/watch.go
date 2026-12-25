@@ -13,7 +13,7 @@ import (
 )
 
 // debounce is how long the watcher waits for more events of one series
-// before reading it again (spec §4.5).
+// before reading it again.
 const debounce = 500 * time.Millisecond
 
 // Watch watches the contents directory, the series directories and their

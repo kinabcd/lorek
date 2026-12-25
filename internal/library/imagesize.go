@@ -14,7 +14,7 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// imageExts are the page and cover formats (spec §2.1).
+// imageExts are the page and cover formats.
 var imageExts = map[string]string{
 	"jpg":  "image/jpeg",
 	"jpeg": "image/jpeg",

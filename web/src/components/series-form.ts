@@ -7,7 +7,7 @@ import type { LorekTagsInput } from "./tags-input.ts";
 import "./dialog.ts";
 import "./tags-input.ts";
 
-// encodeName mirrors library.EncodeName (spec §2.3) for the folder preview.
+// encodeName mirrors library.EncodeName for the folder preview.
 export function encodeName(s: string): string {
   let out = "";
   const chars = [...s];
@@ -36,7 +36,7 @@ export function decodeName(s: string): string {
   });
 }
 
-// The new series dialog (spec §6.1): onDone receives the series made, or null
+// The new series dialog: onDone receives the series made, or null
 // when cancelled. A series is edited on its own page, in manage mode.
 @customElement("lorek-series-form")
 export class LorekSeriesForm extends LitElement {

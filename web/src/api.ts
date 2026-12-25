@@ -1,5 +1,5 @@
-// Types and calls for the HTTP API (spec §4.4). Path segments are file names
-// that may contain %XX escapes (spec §2.3), so every segment is encoded.
+// Types and calls for the HTTP API. Path segments are file names that may
+// contain %XX escapes, so every segment is encoded.
 
 export type Kind = "novel" | "comic" | "";
 // SeriesKind is mixed for a series of both novel and comic books.
@@ -67,7 +67,7 @@ export interface Book {
   title: string;
   type: Kind;
   units: Unit[];
-  // the online source the book downloads from (spec §8)
+  // the online source the book downloads from
   origin?: BookOrigin;
 }
 
@@ -495,7 +495,7 @@ export async function editPages(
   return { ...data, etag: res.headers.get("ETag") ?? "" };
 }
 
-// ---- online sources (spec §8) ----
+// ---- online sources ----
 
 export interface RemoteInfo {
   id: string;
@@ -602,7 +602,7 @@ export interface DownloadJob {
   retryAt?: string;
 }
 
-// The automatic update of a series downloaded from an online source (spec §8.5).
+// The automatic update of a series downloaded from an online source.
 export interface UpdateInfo {
   book: string;
   source: string;
@@ -773,9 +773,9 @@ export interface RelinkResult {
   info?: UpdateInfo;
 }
 
-// relinkBook links a book of a bookshelf comic to a remote series (spec
-// §8.6), or to one book of a remote comic of several; with dry set it only
-// reports how the chapters would match.
+// relinkBook links a book of a bookshelf comic to a remote series, or to one
+// book of a remote comic of several; with dry set it only reports how the
+// chapters would match.
 export const relinkBook = (sid: string, bid: string, source: string, id: string, book: string, update?: UpdateMode, dry = false) =>
   json<RelinkResult>("POST", `${bpath(sid, bid)}/origin${dry ? "?dry=1" : ""}`, { source, id, ...(book ? { book } : {}), update });
 

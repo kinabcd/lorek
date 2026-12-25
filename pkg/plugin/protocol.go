@@ -1,7 +1,6 @@
 // Package plugin is the protocol between Lorek and source plugins: programs
-// that serve an online source to Lorek over their standard input and output
-// (docs/source-plugin.md). Serve runs a plugin written in Go; Lorek's side is
-// internal/pluginhost.
+// that serve an online source to Lorek over their standard input and output.
+// Serve runs a plugin written in Go; Lorek's side is internal/pluginhost.
 //
 // Messages are JSON-RPC 2.0, one JSON object per line. Lorek sends requests
 // on the plugin's standard input and reads responses from its standard

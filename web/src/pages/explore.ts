@@ -43,7 +43,7 @@ function forget(rid: string) {
 
 type Status = { ok: true; text: string } | { ok: false; text: string } | null;
 
-// The explore page (spec §8.2). Without rid it lists the online sources,
+// The explore page. Without rid it lists the online sources,
 // which are added, edited and removed here; with rid it shows the reading
 // history, the library and the catalogs of that source.
 @customElement("lorek-explore")

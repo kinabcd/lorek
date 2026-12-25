@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// events streams bookshelf changes as server-sent events (spec §4.5):
+// events streams bookshelf changes as server-sent events:
 //
 //	event: series
 //	data: {"id": "範例小說", "op": "update"}

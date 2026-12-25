@@ -44,12 +44,12 @@ export type NovelSettings = Config["novel"];
 const novelKey = "lorek.novel";
 
 // novelSettings returns this device's reader settings, falling back to the
-// server defaults (spec §5.5).
+// server defaults.
 export function novelSettings(c: Config): NovelSettings {
   try {
     const local = JSON.parse(localStorage.getItem(novelKey) ?? "null");
     if (local) {
-      // The theme was once kept here; it is a setting of the whole site now.
+      // A theme kept here does not count: it is a setting of the whole site.
       delete local.theme;
       return { ...c.novel, ...local };
     }

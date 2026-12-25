@@ -19,7 +19,7 @@ const (
 	ModeDir      = "dir"
 )
 
-// Series is the full view of one series (spec §4.4 GET /api/series/{sid}).
+// Series is the full view of one series, as GET /api/series/{sid} gives it.
 type Series struct {
 	ID           string    `json:"id"`
 	Type         Kind      `json:"type"`
@@ -397,12 +397,11 @@ func (l *Library) readBook(rel, id string) (rawBook, error) {
 	return b, nil
 }
 
-// bookKinds tells the type of each book (spec §2.1 rule 4): the one
-// series.json gives it, else the one series.json gives the series, else the
-// one its contents show. Markdown wins over directories because novel books
-// may hold an images/ directory, which alone does not make a comic. A book
-// whose type is still unknown gets that of the other books when they are all
-// of one type.
+// bookKinds tells the type of each book: the one series.json gives it, else
+// the one series.json gives the series, else the one its contents show.
+// Markdown wins over directories because novel books may hold an images/
+// directory, which alone does not make a comic. A book whose type is still
+// unknown gets that of the other books when they are all of one type.
 func bookKinds(meta *Meta, books []rawBook) map[string]Kind {
 	out := map[string]Kind{}
 	seen := map[Kind]bool{}
@@ -463,7 +462,7 @@ func known(k Kind) bool {
 }
 
 // applyOrder sorts names naturally, then moves the ones listed in order to
-// the front in that order (spec §2.2).
+// the front in that order.
 func applyOrder(names, order []string) []string {
 	names = slices.Clone(names)
 	SortNatural(names)
@@ -501,8 +500,8 @@ func (s *Series) firstUnit() (*Book, *Unit) {
 	return nil, nil
 }
 
-// applyMeta fills the displayed metadata from series.json, ComicInfo.xml or
-// the defaults (spec §3.2).
+// applyMeta fills the displayed metadata from series.json; without one, from
+// the ComicInfo.xml of a comic; what is still empty gets the defaults.
 func (s *Series) applyMeta(l *Library) {
 	s.Name = DecodeName(s.ID)
 	s.Authors, s.Tags = []string{}, []string{}

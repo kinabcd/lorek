@@ -14,8 +14,8 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// The download queue is kept in <data>/online/downloads.json (spec §8.4),
-// so jobs left queued, running or waiting to retry go on after a restart.
+// The download queue is kept in <data>/online/downloads.json, so jobs left
+// queued, running or waiting to retry go on after a restart.
 
 const jobsVersion = 1
 

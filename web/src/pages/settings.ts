@@ -10,7 +10,7 @@ import { showError, toast } from "../toast.ts";
 import "../components/nav.ts";
 import "../components/tags-input.ts";
 
-// The settings page (spec §3.1, §5.2).
+// The themes of the site, with their labels on the settings page.
 const themes: [Theme, string][] = [
   ["auto", "自動"],
   ["light", "亮"],

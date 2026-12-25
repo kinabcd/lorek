@@ -13,10 +13,10 @@ import (
 	"github.com/kinabcd/lorek/pkg/source"
 )
 
-// Linking a book to an upstream (spec §8.6): a book of a bookshelf comic,
-// not linked or unlinked from its old source, is linked to a remote series,
-// possibly on another source, and its chapters are matched to the chapters
-// there, so they are neither downloaded again nor taken as new.
+// Linking a book to an upstream: a book of a bookshelf comic, not linked or
+// unlinked from its old source, is linked to a remote series, possibly on
+// another source, and its chapters are matched to the chapters there, so they
+// are neither downloaded again nor taken as new.
 
 type relinkRequest struct {
 	Source string `json:"source"`

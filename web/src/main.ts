@@ -17,7 +17,7 @@ interface Guarded extends Element {
   dirty?: boolean;
 }
 
-// The app shell: picks the page for the current hash route (spec §5.1).
+// The app shell: picks the page for the current hash route.
 @customElement("lorek-app")
 export class LorekApp extends LitElement {
   @state()

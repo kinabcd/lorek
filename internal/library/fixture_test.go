@@ -15,7 +15,7 @@ import (
 )
 
 // The test data is built at run time in t.TempDir(); only webp and avif,
-// which Go cannot write, live in testdata/ (spec §9).
+// which Go cannot write, live in testdata/.
 
 // imageBytes returns a small solid image of the given format (jpg, png, gif,
 // webp, avif). webp and avif come from testdata and are always 4×6.

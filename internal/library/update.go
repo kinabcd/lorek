@@ -1,7 +1,6 @@
 package library
 
-// UpdateMode is what is done by itself about what an online source adds
-// (spec §8.5).
+// UpdateMode is what is done by itself about what an online source adds.
 type UpdateMode string
 
 const (

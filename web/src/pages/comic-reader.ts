@@ -34,10 +34,10 @@ interface Pointer {
 // would show as a flash.
 const holdPage = 50;
 
-// The comic reader (spec §5.4, §5.5) with single-page and webtoon modes.
+// The comic reader with single-page and webtoon modes.
 @customElement("lorek-comic-reader")
 export class LorekComicReader extends LitElement {
-  // remote is the online source ID when reading from one (spec §8.3).
+  // remote is the online source ID when reading from one.
   @property() accessor remote = "";
   @property() accessor sid = "";
   @property() accessor bid = "";
@@ -836,7 +836,8 @@ export class LorekComicReader extends LitElement {
     this.persist({ direction: dir });
   }
 
-  // persist writes the toolbar choice back to series.json (spec §5.4).
+  // persist saves the toolbar choice for the series: in series.json, or for
+  // an online series with its reading progress on the server.
   private async persist(patch: { viewMode?: ViewMode; direction?: Direction }) {
     const s = this.series;
     if (!s) return;

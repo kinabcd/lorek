@@ -1,6 +1,6 @@
 import type { DownloadJob } from "./api.ts";
 
-// One shared EventSource for bookshelf changes (spec §4.5).
+// One shared EventSource for bookshelf changes and download progress.
 
 export interface SeriesEvent {
   id: string;
@@ -26,7 +26,7 @@ function connect() {
   });
 }
 
-// onDownloadEvent subscribes to download progress (spec §8.4).
+// onDownloadEvent subscribes to download progress.
 export function onDownloadEvent(l: (job: DownloadJob) => void): () => void {
   connect();
   downloadListeners.add(l);

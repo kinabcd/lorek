@@ -1,6 +1,6 @@
-// Package library reads and writes the bookshelf in the contents directory
-// (spec §2, §3). All access goes through an os.Root, so no path can leave
-// the directory.
+// Package library reads and writes the bookshelf in the contents directory: a
+// folder per series, in it a folder per book, in that the chapters. All access
+// goes through an os.Root, so no path can leave the directory.
 package library
 
 import (
@@ -23,7 +23,7 @@ var (
 	ErrWrongKind = errors.New("wrong series type")
 )
 
-// Event tells subscribers that a series changed (spec §4.5).
+// Event tells subscribers that a series changed.
 type Event struct {
 	ID string `json:"id"`
 	Op string `json:"op"` // create, update, delete
@@ -177,7 +177,7 @@ func (l *Library) publish(ev Event) {
 	}
 }
 
-// lock serializes writes to one series (spec §2.4).
+// lock serializes writes to one series. It returns the function to unlock it.
 func (l *Library) lock(id string) func() {
 	l.lockMu.Lock()
 	m, ok := l.locks[id]
@@ -218,7 +218,7 @@ func (l *Library) isFile(rel string, e fs.DirEntry) bool {
 }
 
 // cleanup removes ".*.tmp-*" and ".*.old-*" entries left by an interrupted
-// write, down to the chapter level (spec §2.4).
+// write, down to the chapter level.
 func (l *Library) cleanup() {
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {

@@ -18,7 +18,7 @@ interface Draft {
   savedAt: number;
 }
 
-// The Markdown editor for one novel unit (spec §6.4).
+// The Markdown editor for one novel unit, with a preview.
 @customElement("lorek-novel-editor")
 export class LorekNovelEditor extends LitElement {
   @property() accessor sid = "";

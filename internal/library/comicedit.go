@@ -12,7 +12,7 @@ import (
 )
 
 // AddCBZ adds uploaded .cbz files as chapters of a comic book. Each file is
-// checked before it is put in place (spec §4.4).
+// checked before it is put in place, and when one fails none is kept.
 func (l *Library) AddCBZ(sid, bid string, files []Upload) (*Series, error) {
 	unlock := l.lock(sid)
 	defer unlock()
@@ -151,8 +151,8 @@ type PlanItem struct {
 }
 
 // EditPages rebuilds a chapter in the order of plan, renaming every page to
-// 0001.<ext>, 0002.<ext>... and keeping ComicInfo.xml (spec §6.3). ifMatch
-// must equal the chapter's current ETag, or be "*".
+// 0001.<ext>, 0002.<ext>... and keeping ComicInfo.xml. ifMatch must equal the
+// chapter's current ETag, or be "*".
 func (l *Library) EditPages(sid, bid, uid, ifMatch string, plan []PlanItem, uploads map[string]Upload) (*Chapter, error) {
 	unlock := l.lock(sid)
 	defer unlock()
@@ -247,7 +247,8 @@ func (l *Library) rebuildDir(rel string, plan []PlanItem, uploads map[string]Upl
 			}
 		}
 	}
-	// swap: old -> .old-*, tmp -> rel, remove old (spec §2.4)
+	// swap: old -> .old-*, tmp -> rel, remove old; so rel
+	// never holds half a chapter
 	old := dir + fsutil.OldName(name)
 	if err := l.root.Rename(rel, old); err != nil {
 		return fail(err)
@@ -329,7 +330,7 @@ func copyRaw(zw *zip.Writer, zf *zip.File, name string) error {
 	return err
 }
 
-// pageWidth is the number of digits in page names: at least 3 (spec §6.3).
+// pageWidth is the number of digits in page names: at least 3.
 func pageWidth(n int) int {
 	return max(3, len(fmt.Sprint(n)))
 }

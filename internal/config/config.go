@@ -1,4 +1,5 @@
-// Package config reads and writes <data>/config.json (spec §3.1).
+// Package config reads and writes <data>/config.json, the settings of the
+// server and the defaults of the readers.
 package config
 
 import (
@@ -31,7 +32,7 @@ type Config struct {
 	// them: the HTTP API neither returns nor changes them, since they name
 	// programs to run.
 	SourceTypes map[string]SourceType `json:"sourceTypes,omitempty"`
-	// Sources are the online sources shown on the explore page (spec §8).
+	// Sources are the online sources shown on the explore page.
 	Sources []Source `json:"sources"`
 	// AutoUpdateHours is how often series downloaded from online sources are
 	// checked for new chapters, which are then downloaded; 0 turns it off.
@@ -57,7 +58,7 @@ type Shelf struct {
 }
 
 // SourceType is a source plugin: a program that serves online sources over
-// its standard input and output (docs/source-plugin.md).
+// its standard input and output, in the protocol of pkg/plugin.
 type SourceType struct {
 	// Name is shown when adding a source; the plugin's own name when empty.
 	Name    string            `json:"name,omitempty"`
@@ -160,7 +161,7 @@ func Load(path string) (Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Default(), fmt.Errorf("parse %s: %w", path, err)
 	}
-	// The theme was once a setting of the novel reader only.
+	// A file without a theme may have one under novel, which then counts.
 	var legacy struct {
 		Theme *string `json:"theme"`
 		Novel struct {

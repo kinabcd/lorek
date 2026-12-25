@@ -34,7 +34,7 @@ const downloadAllKey = "lorek.remote.downloadAll";
 // whether "add all books" was ticked last time a series was added
 const addBooksKey = "lorek.remote.addBooks";
 
-// The detail page of an online series (spec §8.3), with chapter downloads
+// The detail page of an online series, with chapter downloads
 // into the bookshelf.
 @customElement("lorek-remote-series")
 export class LorekRemoteSeries extends LitElement {
