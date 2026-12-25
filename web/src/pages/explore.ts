@@ -1,7 +1,7 @@
 import { css, html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
-import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, SourceType } from "../api.ts";
+import type { BrowseMode, Catalog, Category, RemoteItem, SourceConfig, SourceType, Summary } from "../api.ts";
 import { confirmCheckDialog, confirmDialog } from "../components/dialog.ts";
 import { updateModeChecks, updateModeOfChecks } from "../components/update-mode.ts";
 import { openSourceForm } from "../components/source-form.ts";
@@ -54,6 +54,8 @@ export class LorekExplore extends LitElement {
   @state() accessor sources: SourceConfig[] | null = null;
   @state() accessor types: SourceType[] = [];
   @state() accessor status: Record<string, Status> = {};
+  // the bookshelf, to count the series linked to each source
+  @state() accessor shelf: Summary[] | null = null;
   @state() accessor catalogs: Catalog[] = [];
   @state() accessor categories: Category[] = [];
   @state() accessor results: Results | null = null;
@@ -221,6 +223,7 @@ export class LorekExplore extends LitElement {
       }
       .src .acts {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         margin-top: 4px;
       }
@@ -312,7 +315,7 @@ export class LorekExplore extends LitElement {
   // this source up to date.
   private async refreshLinks() {
     const rid = this.rid;
-    if (!rid) return;
+    if (!rid) return this.loadShelf();
     let links: Record<string, string>;
     try {
       links = await api.remoteLinks(rid);
@@ -337,8 +340,14 @@ export class LorekExplore extends LitElement {
     }
   }
 
-  // checkAll shows whether each source answers, reusing the catalog list.
+  private loadShelf() {
+    api.listSeries().then((l) => (this.shelf = l), () => {});
+  }
+
+  // checkAll shows whether each source answers, reusing the catalog list,
+  // and how many series are linked to it.
   private checkAll() {
+    this.loadShelf();
     for (const src of this.sources ?? []) {
       const id = src.id;
       const cached = catalogCache.get(id);
@@ -686,11 +695,22 @@ export class LorekExplore extends LitElement {
   private renderSources() {
     const list = this.sources;
     if (!list) return this.error ? "" : html`<div class="spinner">載入中…</div>`;
+    const known = list.map((src) => src.id);
+    const orphans = this.shelf?.filter((s) => api.linkedRemoved(s, known)).length;
+    // the series whose source is gone, when there are any
+    const removed = orphans
+      ? html`<a class="card src" href=${api.shelfOf(api.removedSources)}>
+          <div class="name">已移除的來源</div>
+          <div class="url">這些系列連結的來源已不在設定中，無法檢查更新或下載</div>
+          <div class="acts"><span class="btn sm">已連結的系列 ${orphans}</span></div>
+        </a>`
+      : "";
     if (!list.length) {
       return html`<div class="empty">
         還沒有線上來源。<br />加入來源（例如 Suwayomi 伺服器）後，就能在這裡瀏覽、線上閱讀並下載漫畫到書架。<br /><br />
         <button class="btn primary" @click=${() => this.editSource(-1)}>＋ 新增來源</button>
-      </div>`;
+      </div>
+      ${removed ? html`<div class="sources">${removed}</div>` : ""}`;
     }
     const stop = (e: Event) => {
       e.preventDefault();
@@ -699,16 +719,20 @@ export class LorekExplore extends LitElement {
     return html`<div class="sources">
       ${list.map((src, i) => {
         const st = this.status[src.id];
+        const linked = this.shelf?.filter((s) => api.linkedTo(s, src.id)).length;
         return html`<a class="card src" href=${href("explore", src.id)}>
           <div class="name">${src.name}</div>
           <div class="url">${this.describe(src)}</div>
           <div class="st ${st ? (st.ok ? "ok" : "bad") : ""}">${st ? st.text : "連線中…"}</div>
           <div class="acts">
+            <button class="btn sm" title="在書架上顯示連結到這個來源的系列" ?disabled=${linked === 0}
+              @click=${(e: Event) => (stop(e), (location.hash = api.shelfOf(src.id)))}>已連結的系列${linked === undefined ? "" : ` ${linked}`}</button>
             <button class="btn sm" @click=${(e: Event) => (stop(e), this.editSource(i))}>編輯</button>
             <button class="btn sm danger" @click=${(e: Event) => (stop(e), this.removeSource(i))}>移除</button>
           </div>
         </a>`;
       })}
+      ${removed}
       <button class="add" @click=${() => this.editSource(-1)}>＋ 新增來源</button>
     </div>`;
   }

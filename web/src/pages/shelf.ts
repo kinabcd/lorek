@@ -1,12 +1,12 @@
-import { css, html, LitElement } from "lit";
-import { customElement, state } from "lit/decorators.js";
+import { css, html, LitElement, type PropertyValues } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { Kind, Summary } from "../api.ts";
 import { openMerge } from "../components/merge-dialog.ts";
 import { openSeriesForm } from "../components/series-form.ts";
 import { loadConfig } from "../config.ts";
 import { onSeriesEvent } from "../events.ts";
-import { currentRoute, href, navigate, replaceURL } from "../router.ts";
+import { currentRoute, href, navigate, replaceRoute, replaceURL } from "../router.ts";
 import { theme } from "../styles.ts";
 import { showError } from "../toast.ts";
 import "../components/cover.ts";
@@ -18,7 +18,6 @@ type SortKey = "read" | "name" | "updated";
 interface Filters {
   kind: Kind;
   status: "" | "ongoing" | "completed";
-  author: string;
   sort: SortKey;
   // only series with units not read yet
   unread: boolean;
@@ -48,11 +47,13 @@ const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every(
 
 const storeKey = "lorek.shelf";
 
+const noFilters: Filters = { kind: "", status: "", sort: "read", unread: false };
+
 function loadFilters(): Filters {
-  const def: Filters = { kind: "", status: "", author: "", sort: "read", unread: false };
+  const def = noFilters;
   try {
-    const { kind, status, author, sort, unread } = { ...def, ...JSON.parse(localStorage.getItem(storeKey) ?? "{}") };
-    return { kind, status, author, sort, unread: unread === true };
+    const { kind, status, sort, unread } = { ...def, ...JSON.parse(localStorage.getItem(storeKey) ?? "{}") };
+    return { kind, status, sort, unread: unread === true };
   } catch {
     return def;
   }
@@ -60,6 +61,13 @@ function loadFilters(): Filters {
 
 @customElement("lorek-shelf")
 export class LorekShelf extends LitElement {
+  // source shows only the series linked to that online source (#/?source=),
+  // or to one no longer there when it is api.removedSources.
+  // All of them are shown at first: the other filters start empty, and are
+  // not kept, so that the shelf is as it was once the source is dropped.
+  @property() accessor source = "";
+  // the names of the online sources, by ID, once known
+  @state() accessor sourceNames: Record<string, string> | null = null;
   @state() accessor list: Summary[] | null = null;
   @state() accessor filters: Filters = loadFilters();
   // The search is kept in the address (#/?q=), so that coming back to the
@@ -100,6 +108,17 @@ export class LorekShelf extends LitElement {
         gap: 6px;
         margin-bottom: 18px;
         align-items: center;
+      }
+      .source-row {
+        margin-bottom: 12px;
+      }
+      .source-row .chip {
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       .chip.ex {
         border-color: var(--c-danger, #d14343);
@@ -313,6 +332,18 @@ export class LorekShelf extends LitElement {
     super.disconnectedCallback();
   }
 
+  override willUpdate(changed: PropertyValues<this>): void {
+    if (!changed.has("source")) return;
+    if (this.source) {
+      this.filters = { ...noFilters, sort: loadFilters().sort };
+      this.tagFilter = { include: [], exclude: [] };
+      api.listRemotes().then((r) => (this.sourceNames = Object.fromEntries(r.map((x) => [x.id, x.name]))), showError);
+    } else if (changed.get("source")) {
+      this.filters = loadFilters();
+      this.tagFilter = loadTagFilter() ?? { ...this.tagDefaults };
+    }
+  }
+
   private async load() {
     try {
       this.list = await api.listSeries();
@@ -324,12 +355,12 @@ export class LorekShelf extends LitElement {
 
   private setFilters(f: Partial<Filters>) {
     this.filters = { ...this.filters, ...f };
-    localStorage.setItem(storeKey, JSON.stringify(this.filters));
+    if (!this.source) localStorage.setItem(storeKey, JSON.stringify(this.filters));
   }
 
   private setTagFilter(t: TagFilter) {
     this.tagFilter = t;
-    sessionStorage.setItem(tagKey, JSON.stringify(t));
+    if (!this.source) sessionStorage.setItem(tagKey, JSON.stringify(t));
   }
 
   // cycleTag turns a tag from unused to required, then to hidden, then back.
@@ -342,7 +373,15 @@ export class LorekShelf extends LitElement {
 
   private setQuery(q: string) {
     this.query = q;
-    replaceURL(q ? `#/?${new URLSearchParams({ q })}` : "#/");
+    replaceURL(this.address(this.source));
+  }
+
+  // address is that of the shelf with the search as it is.
+  private address(source: string): string {
+    const p = new URLSearchParams();
+    if (source) p.set("source", source);
+    if (this.query) p.set("q", this.query);
+    return p.size ? `#/?${p}` : "#/";
   }
 
   private async openSearch() {
@@ -378,8 +417,10 @@ export class LorekShelf extends LitElement {
   // matches applies every filter except kind, so kind counts can be shown.
   private passes(s: Summary, f: Filters): boolean {
     const q = this.query.trim().toLowerCase();
+    if (this.source === api.removedSources) {
+      if (!api.linkedRemoved(s, Object.keys(this.sourceNames ?? {}))) return false;
+    } else if (this.source && !api.linkedTo(s, this.source)) return false;
     if (f.status && s.status !== f.status) return false;
-    if (f.author && !s.authors.includes(f.author)) return false;
     if (f.unread && !(s.units > 0 && (s.progress?.finished ?? 0) < s.units)) return false;
     const tf = this.tagFilter;
     if (tf && (!tf.include.every((t) => s.tags.includes(t)) || tf.exclude.some((t) => s.tags.includes(t)))) return false;
@@ -443,13 +484,6 @@ export class LorekShelf extends LitElement {
     return html`<div class="seg">${opts.map(([v, l]) => html`<button class=${value === v ? "on" : ""} @click=${() => set(v)}>${l}</button>`)}</div>`;
   }
 
-  private authorSelect(value: string, set: (v: string) => void, authors: string[], prefix: string) {
-    return html`<select class="input" @change=${(e: Event) => set((e.target as HTMLSelectElement).value)}>
-      <option value="" ?selected=${!value}>${prefix}全部</option>
-      ${authors.map((a) => html`<option value=${a} ?selected=${a === value}>${a}</option>`)}
-    </select>`;
-  }
-
   private sortSelect(value: SortKey, set: (v: SortKey) => void, prefix: string) {
     const opts: [SortKey, string][] = [["read", "最近閱讀"], ["name", "名稱"], ["updated", "最近更新"]];
     return html`<select class="input" @change=${(e: Event) => set((e.target as HTMLSelectElement).value as SortKey)}>
@@ -459,28 +493,20 @@ export class LorekShelf extends LitElement {
 
   private renderSheet() {
     const f = this.sheet!;
-    const authors = this.authors();
     return html`<div class="sheet-backdrop" @click=${() => (this.sheet = null)}></div>
       <div class="card sheet">
         <div class="sheet-handle"></div>
         <div class="field"><label>狀態</label>${this.statusSeg(f.status, (v) => (this.sheet = { ...f, status: v }), "全部")}</div>
-        <div class="field"><label>作者</label>${this.authorSelect(f.author, (v) => (this.sheet = { ...f, author: v }), authors, "")}</div>
         <div class="field">${this.unreadCheck(f.unread, (v) => (this.sheet = { ...f, unread: v }))}</div>
         <div class="field"><label>排序</label>${this.sortSelect(f.sort, (v) => (this.sheet = { ...f, sort: v }), "")}</div>
         <div class="row">
-          <button class="btn" style="flex:1" @click=${() => (this.sheet = { ...f, status: "", author: "", sort: "read", unread: false })}>清除</button>
+          <button class="btn" style="flex:1" @click=${() => (this.sheet = { ...f, status: "", sort: "read", unread: false })}>清除</button>
           <button class="btn primary" style="flex:1" @click=${() => {
             this.setFilters(f);
             this.sheet = null;
           }}>套用</button>
         </div>
       </div>`;
-  }
-
-  private authors(): string[] {
-    const set = new Set<string>();
-    for (const s of this.list ?? []) for (const a of s.authors) set.add(a);
-    return [...set].sort((a, b) => a.localeCompare(b, "zh-Hant"));
   }
 
   private tags(list: Summary[]): [string, number][] {
@@ -503,7 +529,7 @@ export class LorekShelf extends LitElement {
     const visibleTags: string[] = [...picked, ...(this.allTags ? tags : tags.slice(0, tagLimit)).map(([t]) => t).filter((t) => !picked.includes(t))];
     const isDefault = sameTags(tf.include, this.tagDefaults.include) && sameTags(tf.exclude, this.tagDefaults.exclude);
     const hasDefault = this.tagDefaults.include.length + this.tagDefaults.exclude.length > 0;
-    const extraFilters = (f.status ? 1 : 0) + (f.author ? 1 : 0) + (f.unread ? 1 : 0);
+    const extraFilters = (f.status ? 1 : 0) + (f.unread ? 1 : 0);
 
     const searching = this.searchOpen && matchMedia("(max-width: 640px)").matches;
     return html`<div class="topbar">
@@ -535,12 +561,16 @@ export class LorekShelf extends LitElement {
           <span class="d-only">${this.statusSeg(f.status, (v) => this.setFilters({ status: v }), "全部狀態")}</span>
           <input class="input search d-only" type="search" placeholder="🔍 搜尋名稱、作者、標籤" .value=${this.query}
             @input=${(e: Event) => this.setQuery((e.target as HTMLInputElement).value)} />
-          <span class="d-only">${this.authorSelect(f.author, (v) => this.setFilters({ author: v }), this.authors(), "作者：")}</span>
           <span class="d-only">${this.unreadCheck(f.unread, (v) => this.setFilters({ unread: v }))}</span>
           <button class="btn m-only" @click=${() => (this.sheet = { ...f })}>篩選・排序${extraFilters ? ` (${extraFilters})` : ""}</button>
           <div class="grow d-only"></div>
           <span class="d-only">${this.sortSelect(f.sort, (v) => this.setFilters({ sort: v }), "排序：")}</span>
         </div>
+        ${this.source
+          ? html`<div class="source-row">
+              <button class="chip on" title="取消來源篩選" @click=${() => replaceRoute(this.address(""))}>🔗 ${this.source === api.removedSources ? "連結的來源已移除" : `已連結「${this.sourceNames?.[this.source] ?? this.source}」`}的系列 ✕</button>
+            </div>`
+          : ""}
         ${visibleTags.length
           ? html`<div class="tags-row">
               <span class="muted" style="font-size:12px" title="點一下標籤：只顯示含有它的系列；再點一下：隱藏含有它的系列；再點一下：取消">標籤：</span>
@@ -560,7 +590,7 @@ export class LorekShelf extends LitElement {
                 : ""}
             </div>`
           : ""}
-        ${all == null || this.tagFilter == null
+        ${all == null || this.tagFilter == null || (this.source === api.removedSources && !this.sourceNames)
           ? html`<div class="spinner">載入中…</div>`
           : shown.length
             ? html`<div class="grid">${shown.map((s) => this.card(s))}</div>`

@@ -134,7 +134,7 @@ export class LorekApp extends LitElement {
     const q = this.route.query;
     switch (p0) {
       case undefined:
-        return html`<lorek-shelf></lorek-shelf>`;
+        return html`<lorek-shelf .source=${q.get("source") ?? ""}></lorek-shelf>`;
       case "settings":
         return html`<lorek-settings></lorek-settings>`;
       case "history":

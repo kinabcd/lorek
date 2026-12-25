@@ -36,6 +36,24 @@ export interface Summary {
   updatedAt: string;
 }
 
+// linkedTo reports whether s is linked to online source rid: it follows a
+// series there, or one of its books is linked to one.
+export const linkedTo = (s: Summary, rid: string): boolean => linkedSources(s).includes(rid);
+
+// linkedRemoved reports whether s is linked to an online source that is not
+// one of known, the IDs of those there are.
+export const linkedRemoved = (s: Summary, known: string[]): boolean => linkedSources(s).some((id) => !known.includes(id));
+
+const linkedSources = (s: Summary): string[] => [...(s.origins ?? []), ...(s.follows ?? [])].map((o) => o.source);
+
+// removedSources stands for all sources that are no longer there, in the
+// address of the shelf; no source can have it as its ID.
+export const removedSources = "!removed";
+
+// shelfOf links to the shelf with the series linked to source rid, or to
+// removedSources.
+export const shelfOf = (rid: string): string => `#/?${new URLSearchParams({ source: rid })}`;
+
 export interface Unit {
   id: string;
   title: string;
