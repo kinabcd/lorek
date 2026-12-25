@@ -78,6 +78,33 @@ func (c *Client) Endpoint() string {
 	return c.endpoint
 }
 
+// checkURL is the page Check opens, and checkText is found in it only: the
+// browser's own error page is a success to FlareSolverr as well.
+const (
+	checkURL  = "https://example.com/"
+	checkText = "Example Domain"
+)
+
+// ErrNoPage is returned by Check when FlareSolverr answers but its browser
+// cannot open an ordinary page.
+var ErrNoPage = errors.New("flaresolverr: the browser could not open " + checkURL)
+
+// Check has FlareSolverr open an ordinary page, to tell whether it works, and
+// returns the User-Agent of its browser. It does not try a challenge.
+func (c *Client) Check(ctx context.Context) (string, error) {
+	if c == nil {
+		return "", errors.New("flaresolverr: no address")
+	}
+	sol, err := c.request(ctx, checkURL)
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(sol.Response, checkText) {
+		return "", ErrNoPage
+	}
+	return sol.UserAgent, nil
+}
+
 // Transport wraps base (http.DefaultTransport when nil) so that its requests
 // pass Cloudflare challenges. On a nil Client it returns base.
 func (c *Client) Transport(base http.RoundTripper) http.RoundTripper {

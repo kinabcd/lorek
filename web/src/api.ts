@@ -314,6 +314,9 @@ export const putConfig = (c: Omit<Config, "sources"> & { sources?: SourceConfig[
 export const getSources = () => json<SourceConfig[]>("GET", "/api/sources");
 export const putSources = (list: SourceConfig[]) => json<SourceConfig[]>("PUT", "/api/sources", list);
 export const testSource = (src: SourceConfig) => json<{ catalogs: number; categories: number }>("POST", "/api/sources/test", src);
+// testFlareSolverr has the FlareSolverr at url open a page; url need not be
+// saved.
+export const testFlareSolverr = (url: string) => json<{ userAgent: string; ms: number }>("POST", "/api/flaresolverr/test", { url });
 export const getSourceTypes = () => json<SourceType[]>("GET", "/api/source-types");
 
 // The settings form of a source as filled in so far; source is the ID of the

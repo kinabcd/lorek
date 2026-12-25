@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/kinabcd/lorek/internal/config"
 	"github.com/kinabcd/lorek/internal/pluginhost"
+	"github.com/kinabcd/lorek/pkg/flaresolverr"
 	"github.com/kinabcd/lorek/pkg/plugin"
 )
 
@@ -215,6 +218,42 @@ func (s *Server) testSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"catalogs": catalogs, "categories": categories})
+}
+
+// testFlareSolverr tries a FlareSolverr address that may not be saved yet.
+func (s *Server) testFlareSolverr(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	u, err := url.Parse(strings.TrimSpace(req.URL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		writeError(w, http.StatusBadRequest, "位址需以 http:// 或 https:// 開頭")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	defer cancel()
+	start := time.Now()
+	agent, err := flaresolverr.New(u.String()).Check(ctx)
+	if err != nil {
+		msg := err.Error()
+		var unreachable *url.Error
+		switch {
+		case errors.Is(err, flaresolverr.ErrNoPage):
+			msg = "FlareSolverr 有回應，但它的瀏覽器開不了網頁，請檢查它的網路與 DNS"
+		case errors.Is(err, context.DeadlineExceeded):
+			msg = "FlareSolverr 太久沒有回應"
+		case errors.As(err, &unreachable):
+			msg = "連不上 FlareSolverr（" + unreachable.Err.Error() + "）"
+		case !strings.HasSuffix(u.Path, "/v1"):
+			msg = "位址要以 /v1 結尾（" + msg + "）"
+		}
+		writeError(w, http.StatusBadGateway, msg)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"userAgent": agent, "ms": time.Since(start).Milliseconds()})
 }
 
 // settingsRequest is the settings form of a source as filled in so far.

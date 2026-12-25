@@ -164,6 +164,22 @@ func TestRemoteAPI(t *testing.T) {
 		t.Fatalf("unreachable source: %d", resp.StatusCode)
 	}
 
+	// Testing a FlareSolverr address, which must include its /v1.
+	fs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			io.WriteString(w, `{"error":"Method not allowed."}`)
+			return
+		}
+		io.WriteString(w, `{"status":"ok","solution":{"userAgent":"Browser/1","response":"Example Domain"}}`)
+	}))
+	defer fs.Close()
+	for addr, want := range map[string]int{fs.URL + "/v1": 200, fs.URL: 502, "http://127.0.0.1:1/v1": 502, "localhost:8191": 400, "": 400} {
+		if resp := e.json("POST", "/api/flaresolverr/test", map[string]string{"url": addr}, nil); resp.StatusCode != want {
+			t.Errorf("test flaresolverr %q: %d, want %d", addr, resp.StatusCode, want)
+		}
+	}
+
 	var remotes []remoteInfo
 	e.json("GET", "/api/remotes", nil, &remotes)
 	if len(remotes) != 1 || remotes[0].ID != "home" {

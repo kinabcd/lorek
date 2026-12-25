@@ -23,6 +23,8 @@ export class LorekSettings extends LitElement {
   @state() accessor cfg: Config | null = null;
   @state() accessor error = "";
   @state() accessor busy = false;
+  // the test of the FlareSolverr address: running, or how it went
+  @state() accessor fsTest: { busy?: boolean; ok?: string; error?: string } = {};
   @state() accessor tagList: CountItem[] = [];
 
   static override styles = [
@@ -70,6 +72,18 @@ export class LorekSettings extends LitElement {
       }
       .set-row .input.short {
         width: 64px;
+      }
+      .set-row .input.addr {
+        width: 230px;
+      }
+      .result {
+        flex-basis: 100%;
+        text-align: right;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .result.ok {
+        color: var(--c-ok);
       }
       code {
         overflow-wrap: anywhere;
@@ -137,6 +151,28 @@ export class LorekSettings extends LitElement {
     } finally {
       this.busy = false;
     }
+  }
+
+  private setFlareSolverr(url: string) {
+    this.set((c) => (c.flaresolverr = url.trim()));
+    this.fsTest = {};
+  }
+
+  // Tests the address in the field, saved or not. An address changed
+  // meanwhile leaves its result out.
+  private async testFlareSolverr() {
+    const url = this.cfg?.flaresolverr ?? "";
+    const run = { busy: true };
+    this.fsTest = run;
+    let done: typeof this.fsTest;
+    try {
+      const r = await api.testFlareSolverr(url);
+      const browser = /Chrome\/\d+/.exec(r.userAgent)?.[0].replace("/", " ");
+      done = { ok: `✓ 運作正常，${(r.ms / 1000).toFixed(1)} 秒開啟測試網頁${browser ? `（${browser}）` : ""}` };
+    } catch (e) {
+      done = { error: e instanceof Error ? e.message : String(e) };
+    }
+    if (this.fsTest === run) this.fsTest = done;
   }
 
   private async checkAll() {
@@ -227,8 +263,11 @@ export class LorekSettings extends LitElement {
                 </div>
                 <div class="set-row">
                   <div class="l">FlareSolverr<small>例如 http://localhost:8191/v1；提供給所有來源，用來通過 Cloudflare 驗證，各來源可在自己的設定中改用其他位址或關閉；留空為不使用</small></div>
-                  <input class="input" type="url" placeholder="http://localhost:8191/v1" .value=${c.flaresolverr ?? ""}
-                    @change=${(e: Event) => this.set((c) => (c.flaresolverr = (e.target as HTMLInputElement).value.trim()))} />
+                  <input class="input addr" type="url" placeholder="http://localhost:8191/v1" .value=${c.flaresolverr ?? ""}
+                    @input=${(e: Event) => this.setFlareSolverr((e.target as HTMLInputElement).value)} />
+                  <button class="btn" ?disabled=${this.fsTest.busy || !c.flaresolverr} @click=${this.testFlareSolverr}>${this.fsTest.busy ? "測試中…" : "測試"}</button>
+                  ${this.fsTest.ok ? html`<div class="result ok">${this.fsTest.ok}</div>` : ""}
+                  ${this.fsTest.error ? html`<div class="result error">${this.fsTest.error}</div>` : ""}
                 </div>
                 <div class="set-row">
                   <div class="l">線上閱讀快取上限<small>線上看過的漫畫頁面與小說插圖暫存在資料目錄的 cache/（Lorek 未執行時可整個刪除），之後下載時直接使用，不再向來源重抓；7 天未使用或超過上限時從最久沒用的開始刪除；0 為不保留</small></div>

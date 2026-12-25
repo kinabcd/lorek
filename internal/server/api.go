@@ -38,6 +38,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/sources", s.getSources)
 	mux.HandleFunc("PUT /api/sources", s.putSources)
 	mux.HandleFunc("POST /api/sources/test", s.testSource)
+	mux.HandleFunc("POST /api/flaresolverr/test", s.testFlareSolverr)
 	mux.HandleFunc("GET /api/source-types", s.listSourceTypes)
 	mux.HandleFunc("POST /api/source-types/{type}/suggest", s.suggestSetting)
 	mux.HandleFunc("POST /api/source-types/{type}/fields", s.settingFields)

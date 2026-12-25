@@ -2,6 +2,7 @@ package flaresolverr
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -152,6 +153,28 @@ func TestSolverError(t *testing.T) {
 	// The challenge comes back whole, for the caller to report.
 	if code, body := get(t, cl, s.URL); code != 403 || !strings.Contains(body, "Just a moment") {
 		t.Fatalf("got %d %s", code, body)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	var page string
+	fs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"status":   "ok",
+			"solution": map[string]any{"url": checkURL, "status": 200, "userAgent": "Browser/1", "response": page},
+		})
+	}))
+	defer fs.Close()
+	page = "<html><head><title>Example Domain</title></head></html>"
+	if agent, err := New(fs.URL).Check(t.Context()); err != nil || agent != "Browser/1" {
+		t.Fatalf("got %q %v", agent, err)
+	}
+	page = "<html><body>ERR_NAME_NOT_RESOLVED example.com</body></html>"
+	if _, err := New(fs.URL).Check(t.Context()); !errors.Is(err, ErrNoPage) {
+		t.Fatalf("error page of the browser: %v", err)
+	}
+	if _, err := New("").Check(t.Context()); err == nil {
+		t.Fatal("no address")
 	}
 }
 
