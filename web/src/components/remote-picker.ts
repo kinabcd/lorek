@@ -2,6 +2,7 @@ import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import * as api from "../api.ts";
 import type { Catalog, RemoteInfo, RemoteItem, UpdateMode } from "../api.ts";
+import { href } from "../router.ts";
 import { theme } from "../styles.ts";
 import "./cover.ts";
 
@@ -87,29 +88,47 @@ export class LorekRemotePicker extends LitElement {
         border: 1px solid var(--c-border);
         border-radius: 8px;
       }
+      .row {
+        display: flex;
+        border-bottom: 1px solid var(--c-divider);
+      }
+      .row:last-child {
+        border-bottom: 0;
+      }
+      .row:hover {
+        background: var(--c-hover);
+      }
+      .row.on {
+        background: var(--c-raised);
+        box-shadow: inset 3px 0 0 var(--c-accent);
+      }
+      .open {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 48px;
+        color: var(--c-muted);
+        font-size: 16px;
+        text-decoration: none;
+      }
+      .open:hover,
+      .open:focus-visible {
+        color: var(--c-accent);
+      }
       .item {
+        flex: 1;
+        min-width: 0;
         display: grid;
         grid-template-columns: 40px minmax(0, 1fr);
         gap: 10px;
         align-items: center;
         padding: 6px 10px;
         border: 0;
-        border-bottom: 1px solid var(--c-divider);
         background: none;
         color: inherit;
         font: inherit;
         text-align: left;
         cursor: pointer;
-      }
-      .item:last-child {
-        border-bottom: 0;
-      }
-      .item:hover {
-        background: var(--c-hover);
-      }
-      .item.on {
-        background: var(--c-raised);
-        box-shadow: inset 3px 0 0 var(--c-accent);
       }
       .item lorek-cover {
         width: 40px;
@@ -266,10 +285,13 @@ export class LorekRemotePicker extends LitElement {
     }
     return html`<div class="list">
       ${items.slice(0, 100).map(
-        (it) => html`<button class="item ${this.picked === it.id ? "on" : ""}" @click=${() => this.pick(it)}>
-          <lorek-cover .name=${it.name} .src=${api.remoteCoverURL(this.rid, it.id)}></lorek-cover>
-          <span><b>${it.name}</b><small>${[it.authors.join("、"), this.note(it, this.rid)].filter(Boolean).join("・")}</small></span>
-        </button>`,
+        (it) => html`<div class="row ${this.picked === it.id ? "on" : ""}">
+          <button class="item" @click=${() => this.pick(it)}>
+            <lorek-cover .name=${it.name} .src=${api.remoteCoverURL(this.rid, it.id)}></lorek-cover>
+            <span><b>${it.name}</b><small>${[it.authors.join("、"), this.note(it, this.rid)].filter(Boolean).join("・")}</small></span>
+          </button>
+          <a class="open" href=${href("remote", this.rid, "series", it.id)} target="_blank" rel="noopener" title="在新分頁開啟線上作品頁" aria-label=${`在新分頁開啟「${it.name}」`}>↗</a>
+        </div>`,
       )}
     </div>`;
   }
