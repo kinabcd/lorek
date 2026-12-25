@@ -3,10 +3,12 @@ import { marked } from "marked";
 
 // renderMarkdown turns a novel unit into sanitized HTML (spec §5.3).
 // Relative image paths are resolved against assetBase, the asset URL of the
-// book; links to other sites open in a new tab.
-export function renderMarkdown(src: string, assetBase: string): string {
+// book; links to other sites open in a new tab. With deferred, their address
+// is put in data-src instead of src, for showImage.
+export function renderMarkdown(src: string, assetBase: string, deferred = false): string {
   const html = marked.parse(prepare(src), { gfm: true, breaks: false, async: false }) as string;
   currentBase = assetBase;
+  defer = deferred;
   try {
     return DOMPurify.sanitize(html);
   } finally {
@@ -25,6 +27,7 @@ function prepare(src: string): string {
 }
 
 let currentBase = "";
+let defer = false;
 
 const absolute = /^[a-z][a-z0-9+.-]*:/i;
 
@@ -43,7 +46,8 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
       // "%E6%8F%92%E5%9C%96"), so each part is decoded before it is encoded
       // once; encoding it again made such images 404.
       const clean = src.replace(/^\.\//, "").split("/").map((p) => encodeURIComponent(decodePart(p))).join("/");
-      node.setAttribute("src", currentBase + clean);
+      node.setAttribute(defer ? "data-src" : "src", currentBase + clean);
+      if (defer) node.removeAttribute("src");
     }
     node.setAttribute("loading", "lazy");
   }

@@ -32,6 +32,7 @@ type Server struct {
 	hosts  map[string]*pluginhost.Host // source plugins by type
 	dl     downloads
 	cache  cacheState
+	images images
 	upd    updater
 	hist   history
 	hub    hub
@@ -51,6 +52,7 @@ func New(dataDir string, lib *library.Library, cfg config.Config) (*Server, erro
 	s.setRemotes(cfg.Sources)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	s.images.ctx = ctx
 	s.startWorker(ctx)
 	s.startUpdater(ctx)
 	mux := http.NewServeMux()
@@ -81,6 +83,7 @@ func (s *Server) Close() {
 	}
 	s.dl.mu.Unlock()
 	s.dl.wg.Wait()
+	s.images.wg.Wait()
 	for _, h := range s.hosts {
 		h.Close()
 	}

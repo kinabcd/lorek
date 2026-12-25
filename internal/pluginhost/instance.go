@@ -292,5 +292,13 @@ func openBlob(ctx context.Context, b *plugin.Blob) (io.ReadCloser, string, error
 			ct = "image/jpeg"
 		}
 	}
-	return resp.Body, ct, nil
+	return sizedBody{resp.Body, resp.ContentLength}, ct, nil
 }
+
+// sizedBody is an image being downloaded that knows its size, or -1.
+type sizedBody struct {
+	io.ReadCloser
+	size int64
+}
+
+func (b sizedBody) Size() int64 { return b.size }

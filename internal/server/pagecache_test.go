@@ -53,14 +53,15 @@ func TestReadThenDownloadComic(t *testing.T) {
 		t.Fatalf("pages left after downloading: %v", err)
 	}
 
-	// With no room for it, nothing is kept.
+	// With no room for it, nothing is kept but for a moment (imageLease), for
+	// a page asked for again right away.
 	e.s.cfgMu.Lock()
 	e.s.cfg.OnlineCacheMB = 0
 	e.s.cfgMu.Unlock()
 	e.json("GET", base+"12", nil, nil)
 	page("12/0")
 	page("12/0")
-	if hits("2/0") != 2 {
+	if hits("2/0") != 1 {
 		t.Fatalf("fetches without cache: %d", hits("2/0"))
 	}
 	if _, err := os.Stat(filepath.Join(e.data, "cache", "online", "home", "7", "12")); !os.IsNotExist(err) {

@@ -1,9 +1,7 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -211,19 +209,6 @@ func serveKept(w http.ResponseWriter, r *http.Request, path string) bool {
 	h.Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, "", info.ModTime(), f)
 	return true
-}
-
-// readKept reads an image of at most limit bytes from rc to keep it. When
-// it is larger, ok is false and body is the whole image still to send.
-func readKept(rc io.Reader, limit int) (data []byte, body io.Reader, ok bool, err error) {
-	data, err = io.ReadAll(io.LimitReader(rc, int64(limit)+1))
-	if err != nil {
-		return nil, nil, false, err
-	}
-	if len(data) > limit {
-		return nil, io.MultiReader(bytes.NewReader(data), rc), false, nil
-	}
-	return data, bytes.NewReader(data), true, nil
 }
 
 // trimSoon starts cleanCache, at most once every trimEvery.

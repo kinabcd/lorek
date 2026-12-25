@@ -6,6 +6,7 @@ import type { Article, Progress, UnitRef } from "../api.ts";
 import type { Crumb } from "../components/nav.ts";
 import { loadConfig, novelSettings, saveNovelSettings, setConfig, type NovelSettings } from "../config.ts";
 import { renderMarkdown } from "../markdown.ts";
+import { showImage } from "../remote-image.ts";
 import "../components/nav.ts";
 import type { LorekReadProgress } from "../components/read-progress.ts";
 import "../components/read-progress.ts";
@@ -262,6 +263,7 @@ export class LorekNovelReader extends LitElement {
 
   override disconnectedCallback(): void {
     this.flush();
+    this.stopImages();
     window.removeEventListener("scroll", this.onScroll);
     window.removeEventListener("keydown", this.onKey);
     document.removeEventListener("visibilitychange", this.onHide);
@@ -301,7 +303,30 @@ export class LorekNovelReader extends LitElement {
     }
   }
 
+  // the images of an online source being fetched, by what stops them
+  private images = new Map<HTMLImageElement, () => void>();
+
+  private stopImages() {
+    for (const stop of this.images.values()) stop();
+    this.images.clear();
+  }
+
+  // fetchImages fetches the images renderMarkdown deferred.
+  private fetchImages() {
+    for (const [img, stop] of this.images) {
+      if (img.isConnected) continue;
+      stop();
+      this.images.delete(img);
+    }
+    for (const img of this.renderRoot.querySelectorAll<HTMLImageElement>("img[data-src]")) {
+      if (this.images.has(img)) continue;
+      img.addEventListener("error", () => (img.alt ||= "圖片載入失敗"), { once: true });
+      this.images.set(img, showImage(img, img.dataset["src"]!, { lazy: true }));
+    }
+  }
+
   override updated(): void {
+    this.fetchImages();
     if (this.article && this.settings && !this.restored) {
       this.restored = true;
       const p = this.series?.progress;
@@ -490,7 +515,7 @@ export class LorekNovelReader extends LitElement {
     const startsWithHeading = /^\s*#{1,3}\s/.test(a.markdown);
     // An online unit of the bookshelf has its images at its source.
     const base = this.remote ? api.remoteAssetBase(this.remote, this.sid, this.book, this.uid) : a.base || api.assetBase(this.sid, this.bid);
-    const body = renderMarkdown(a.markdown, base);
+    const body = renderMarkdown(a.markdown, base, !!(this.remote || a.base));
     return html`<div>
       <div class="reader-top ${this.barHidden && !this.panel ? "hide" : ""}">
         <lorek-nav

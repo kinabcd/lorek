@@ -2,6 +2,7 @@ import { css, html, LitElement } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
 import { coverURL } from "../api.ts";
+import { type ImageProgress, progressText, remoteImage } from "../remote-image.ts";
 
 // A 3:4 series cover. Without an image (or when it fails to load) it shows
 // the series name on a coloured background derived from the name.
@@ -32,6 +33,10 @@ export class LorekCover extends LitElement {
   @state()
   accessor loaded = false;
 
+  // how far the image of an online source is
+  @state()
+  accessor fetched: ImageProgress | undefined = undefined;
+
   static override styles = css`
     :host {
       display: block;
@@ -47,19 +52,28 @@ export class LorekCover extends LitElement {
       height: 100%;
       object-fit: cover;
     }
+    /* not fetched yet: browsers draw a frame around an image without address */
+    img:not([src]) {
+      visibility: hidden;
+    }
     .loading {
       position: absolute;
       inset: 0;
       display: grid;
       place-items: center;
       color: var(--c-muted);
+      font-size: 11px;
       /* a cover loaded at once does not flash it */
       animation: appear 0s 0.15s both;
     }
+    .loading > * {
+      grid-area: 1 / 1;
+    }
     .loading.busy::after {
+      grid-area: 1 / 1;
       content: "";
-      width: 24px;
-      height: 24px;
+      width: 36px;
+      height: 36px;
       border: 3px solid color-mix(in srgb, currentColor 25%, transparent);
       border-top-color: currentColor;
       border-radius: 50%;
@@ -111,15 +125,20 @@ export class LorekCover extends LitElement {
     if (changed.has("version") || changed.has("sid") || changed.has("src")) {
       this.failed = false;
       this.loaded = false;
+      this.fetched = undefined;
     }
   }
 
   override render() {
+    const onLoad = (e: Event) => (this.loaded ||= (e.target as HTMLImageElement).isConnected);
+    const onError = () => (this.failed = true);
     const url = this.src || (this.version ? coverURL(this.sid, this.version) : "");
     return html`${url && !this.failed
-        ? html`${this.loaded ? "" : html`<div class="loading busy"></div>`}${keyed(
+        ? html`${this.loaded ? "" : html`<div class="loading busy"><span>${progressText(this.fetched)}</span></div>`}${keyed(
             url,
-            html`<img src=${url} alt="" loading="lazy" decoding="async" @load=${(e: Event) => (this.loaded ||= (e.target as HTMLImageElement).isConnected)} @error=${() => (this.failed = true)} />`,
+            this.src
+              ? html`<img alt="" decoding="async" @load=${onLoad} @error=${onError} ${remoteImage(url, (p) => url === this.src && (this.fetched = p), true)} />`
+              : html`<img src=${url} alt="" loading="lazy" decoding="async" @load=${onLoad} @error=${onError} />`,
           )}`
         : html`<div class="text" style=${`background:${gradient(this.name)}`}>${this.name}</div>`}
       ${this.progress >= 0 ? html`<div class="bar"><i style=${`width:${Math.round(Math.min(1, this.progress) * 100)}%`}></i></div>` : ""}`;

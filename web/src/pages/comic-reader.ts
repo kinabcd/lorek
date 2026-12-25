@@ -1,6 +1,7 @@
 import { css, html, LitElement, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { repeat } from "lit/directives/repeat.js";
 import * as api from "../api.ts";
 import type { Chapter, Config, Direction, RemoteSeries, Series, UnitRef, ViewMode } from "../api.ts";
 import { menuDialog } from "../components/dialog.ts";
@@ -9,6 +10,7 @@ import type { Crumb } from "../components/nav.ts";
 import "../components/nav.ts";
 import type { LorekReadProgress } from "../components/read-progress.ts";
 import "../components/read-progress.ts";
+import { fetchImage, type ImageProgress, progressText, remoteImage } from "../remote-image.ts";
 import { href, replaceRoute, replaceURL } from "../router.ts";
 import { theme } from "../styles.ts";
 import { showError, toast } from "../toast.ts";
@@ -26,6 +28,11 @@ interface Pointer {
   x: number;
   y: number;
 }
+
+// holdPage is how long, in ms, the page before stays in single mode while the
+// next one is not ready to paint: one fetched ahead takes a few frames, which
+// would show as a flash.
+const holdPage = 50;
 
 // The comic reader (spec §5.4, §5.5) with single-page and webtoon modes.
 @customElement("lorek-comic-reader")
@@ -53,6 +60,10 @@ export class LorekComicReader extends LitElement {
   // the page addresses loaded, or that failed to: until then a page shows
   // that it is loading, not the page shown before in its place
   @state() accessor loaded: Map<string, boolean> = new Map();
+  // how far the pages of an online source still loading are, by address
+  @state() accessor fetched: Map<string, ImageProgress> = new Map();
+  // single mode: the address of the page before, while it stays (holdPage)
+  @state() accessor held = "";
 
   static override styles = [
     theme,
@@ -81,6 +92,10 @@ export class LorekComicReader extends LitElement {
         transform-origin: center;
         pointer-events: none;
         -webkit-user-drag: none;
+      }
+      /* above the new page, which may have another shape, until it goes */
+      .stage img.held {
+        z-index: 1;
       }
       .overlay-top,
       .overlay-bottom {
@@ -169,20 +184,29 @@ export class LorekComicReader extends LitElement {
         justify-items: center;
         color: var(--c-muted);
       }
+      /* not fetched yet: browsers draw a frame around an image without address */
+      img:not([src]) {
+        visibility: hidden;
+      }
       .loading {
         position: absolute;
         inset: 0;
         display: grid;
         place-items: center;
         color: var(--c-muted);
+        font-size: 13px;
         pointer-events: none;
         /* a page loaded at once does not flash it */
         animation: appear 0s 0.15s both;
       }
+      .loading > *,
+      .loading.busy::after {
+        grid-area: 1 / 1;
+      }
       .loading.busy::after {
         content: "";
-        width: 36px;
-        height: 36px;
+        width: 56px;
+        height: 56px;
         border: 3px solid color-mix(in srgb, currentColor 25%, transparent);
         border-top-color: currentColor;
         border-radius: 50%;
@@ -235,8 +259,10 @@ export class LorekComicReader extends LitElement {
   private lastTap = 0;
   private lastTapPos: Pointer = { x: 0, y: 0 };
   private tapTimer = 0;
+  private holdTimer = 0;
   private wheelAt = 0;
   private preloads: HTMLImageElement[] = [];
+  private preloading: AbortController | null = null; // of an online source
 
   private observer: IntersectionObserver | null = null;
   private endObserver: IntersectionObserver | null = null;
@@ -258,6 +284,7 @@ export class LorekComicReader extends LitElement {
 
   override disconnectedCallback(): void {
     this.flush();
+    this.preloading?.abort();
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("scroll", this.onScroll);
     document.removeEventListener("visibilitychange", this.onHide);
@@ -266,6 +293,7 @@ export class LorekComicReader extends LitElement {
     this.endObserver?.disconnect();
     clearTimeout(this.saveTimer);
     clearTimeout(this.tapTimer);
+    clearTimeout(this.holdTimer);
     super.disconnectedCallback();
   }
 
@@ -307,6 +335,8 @@ export class LorekComicReader extends LitElement {
       this.range = [this.page - cfg.webtoonKeepBefore, this.page + cfg.webtoonKeepAfter];
       this.chapter = c;
       this.loaded = new Map();
+      this.fetched = new Map();
+      this.held = "";
       this.restorePending = true;
       this.bars = false;
       document.title = `${c.title} - ${s.name}`;
@@ -394,12 +424,35 @@ export class LorekComicReader extends LitElement {
       return this.goto(c.next, false);
     }
     if (i === this.page) return;
+    this.hold(this.url(this.page), this.url(i));
     this.page = i;
     this.slider = i;
     this.position = 0;
-    this.resetZoom();
+    // The new page starts without zoom; the one held stays as it is.
+    this.scale = 1;
+    this.tx = this.ty = 0;
     this.syncURL();
     this.save(false);
+  }
+
+  // hold keeps the page at url old, if it shows, while next gets ready. When
+  // an earlier page is still held, that is the one showing.
+  private hold(old: string, next: string) {
+    if (!this.held) {
+      if (this.mode !== "single" || !this.loaded.get(old)) return;
+      this.held = old;
+      clearTimeout(this.holdTimer);
+      this.holdTimer = window.setTimeout(() => (this.held = ""), holdPage);
+    }
+    if (this.held === next) this.held = "";
+  }
+
+  // ready lets the page held go once the image that comes after it can be
+  // painted at once.
+  private async ready(img: HTMLImageElement) {
+    if (!this.held) return;
+    await img.decode().catch(() => {});
+    if (img === this.img) this.held = "";
   }
 
   private next = () => this.setPage(this.page + 1);
@@ -450,14 +503,24 @@ export class LorekComicReader extends LitElement {
   private preload() {
     const c = this.chapter!;
     this.preloads = [];
+    this.preloading?.abort();
+    const { signal } = (this.preloading = new AbortController());
     for (let k = 1; k <= this.cfg.singlePreload; k++) {
       const i = this.page + k;
       if (i >= c.pages.length) break;
-      const img = new Image();
-      img.decoding = "async";
-      img.src = this.url(i);
-      this.preloads.push(img);
+      if (this.fromSource) {
+        const url = this.url(i);
+        fetchImage(url, signal).then(() => signal.aborted || this.keepReady(url), () => {});
+      } else this.keepReady(this.url(i));
     }
+  }
+
+  // keepReady loads the image at url and keeps it in memory.
+  private keepReady(url: string) {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+    this.preloads.push(img);
   }
 
   private url(i: number): string {
@@ -486,6 +549,11 @@ export class LorekComicReader extends LitElement {
     return !this.remote && this.uid.startsWith("~");
   }
 
+  // fromSource tells that the pages come from an online source.
+  private get fromSource(): boolean {
+    return !!this.remote || this.online;
+  }
+
   private editHref(): string {
     return href("edit", "comic", this.sid, this.bid, this.uid);
   }
@@ -493,7 +561,7 @@ export class LorekComicReader extends LitElement {
   // ---- single mode: zoom and gestures ----
 
   private get img(): HTMLImageElement | null {
-    return this.renderRoot.querySelector(".stage img");
+    return this.renderRoot.querySelector(".stage img:not(.held)");
   }
 
   private resetZoom() {
@@ -719,14 +787,22 @@ export class LorekComicReader extends LitElement {
 
   // renderPage is the image at url, made anew for each address so that it
   // never shows the page before it, with a note until it is loaded.
-  private renderPage(url: string, onLoad?: (e: Event) => void) {
+  private renderPage(url: string, onLoad?: (e: Event) => void, held = false) {
     const done = (ok: boolean) => (e: Event) => {
       if (this.loaded.get(url) !== ok) this.loaded = new Map(this.loaded).set(url, ok);
       if (ok) onLoad?.(e);
     };
     const state = this.loaded.get(url);
-    return html`${state === true ? nothing : html`<div class="loading ${state === false ? "" : "busy"}">${state === false ? "這一頁載入失敗" : nothing}</div>`}
-      ${keyed(url, html`<img src=${url} alt="" decoding="async" draggable="false" @load=${done(true)} @error=${done(false)} />`)}`;
+    // With async the browser may paint a frame without the image when the
+    // page held goes; ready has had it decoded already.
+    const decoding = this.mode === "single" ? "sync" : "async";
+    return html`${state === true ? nothing : html`<div class="loading ${state === false ? "" : "busy"}">${state === false ? "這一頁載入失敗" : html`<span>${progressText(this.fetched.get(url))}</span>`}</div>`}
+      ${keyed(
+        url,
+        this.fromSource
+          ? html`<img class=${held ? "held" : ""} alt="" decoding=${decoding} draggable="false" @load=${done(true)} @error=${done(false)} ${remoteImage(url, (p) => (this.fetched = new Map(this.fetched).set(url, p)))} />`
+          : html`<img class=${held ? "held" : ""} src=${url} alt="" decoding=${decoding} draggable="false" @load=${done(true)} @error=${done(false)} />`,
+      )}`;
   }
 
   private onImgLoad(i: number, e: Event) {
@@ -789,7 +865,7 @@ export class LorekComicReader extends LitElement {
     menuDialog("閱讀設定", [
       { label: this.mode === "single" ? "切換為條漫" : "切換為單頁", run: () => this.setMode(this.mode === "single" ? "webtoon" : "single") },
       { label: this.readDir === "ltr" ? "翻頁方向：改為右→左" : "翻頁方向：改為左→右", run: () => this.setDir(this.readDir === "ltr" ? "rtl" : "ltr") },
-      ...(this.remote || this.online ? [] : [{ label: "編輯頁面", run: () => (location.hash = this.editHref()) }]),
+      ...(this.fromSource ? [] : [{ label: "編輯頁面", run: () => (location.hash = this.editHref()) }]),
     ]);
   }
 
@@ -806,7 +882,7 @@ export class LorekComicReader extends LitElement {
       <div class="grow d-only"></div>
       ${this.seg<ViewMode>(this.mode, [["single", "單頁"], ["webtoon", "條漫"]], (v) => this.setMode(v))}
       ${this.mode === "single" ? this.seg<Direction>(this.readDir, [["ltr", "左→右"], ["rtl", "右→左"]], (v) => this.setDir(v)) : ""}
-      ${this.remote || this.online ? "" : html`<a class="btn sm d-only" href=${this.editHref()}>編輯頁面</a>`}
+      ${this.fromSource ? "" : html`<a class="btn sm d-only" href=${this.editHref()}>編輯頁面</a>`}
       <button class="btn sm m-only" @click=${this.openMenu}>⋯</button>
     </div>`;
   }
@@ -856,7 +932,13 @@ export class LorekComicReader extends LitElement {
     return html`<div class="stage"
         @pointerdown=${this.onDown} @pointermove=${this.onMove} @pointerup=${this.onUp} @pointercancel=${this.onUp}
         @dblclick=${this.onDblClick} @wheel=${this.onWheel} @contextmenu=${(e: Event) => e.preventDefault()}>
-        ${c.pages.length ? this.renderPage(this.url(this.page)) : html`<div class="msg">這一章沒有頁面</div>`}
+        ${c.pages.length
+          ? repeat(
+              [...(this.held ? [this.held] : []), this.url(this.page)],
+              (url) => url,
+              (url) => this.renderPage(url, (e) => this.ready(e.target as HTMLImageElement), url === this.held),
+            )
+          : html`<div class="msg">這一章沒有頁面</div>`}
       </div>
       ${this.renderProgress()} ${this.renderTop()} ${this.renderBottom()}`;
   }

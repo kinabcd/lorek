@@ -289,7 +289,7 @@ func (s *Server) startDownload(w http.ResponseWriter, r *http.Request, rm *remot
 		return
 	}
 	sid := r.PathValue("sid")
-	d, err := s.detail(r, rm, sid, true)
+	d, err := s.detail(r.Context(), rm, sid, true)
 	if err == nil {
 		err = downloadable(d)
 	}
@@ -678,7 +678,7 @@ func (s *Server) addRemote(w http.ResponseWriter, r *http.Request, rm *remote) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("已經連結到書架上的「%s」", where))
 		return
 	}
-	d, err := s.detail(r, rm, sid, true)
+	d, err := s.detail(r.Context(), rm, sid, true)
 	if err == nil {
 		err = downloadable(d)
 	}

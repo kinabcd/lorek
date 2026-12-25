@@ -67,7 +67,7 @@ func (s *Server) addFollow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "這部線上作品已連結到書架上的「"+name+"」")
 		return
 	}
-	d, err := s.detail(r, rm, req.ID, true)
+	d, err := s.detail(r.Context(), rm, req.ID, true)
 	if err != nil {
 		remoteFail(w, err)
 		return
@@ -110,7 +110,7 @@ func (s *Server) linkNewBook(w http.ResponseWriter, r *http.Request, sid, title 
 		writeError(w, http.StatusConflict, "這部線上作品已連結到書架上的「"+name+"」")
 		return
 	}
-	d, err := s.detail(r, rm, ref.ID, true)
+	d, err := s.detail(r.Context(), rm, ref.ID, true)
 	if err == nil {
 		err = downloadable(d)
 	}

@@ -253,7 +253,7 @@ func onlineFail(w http.ResponseWriter, err error) {
 // onlineChapter serves the pages of online comic unit uid, with its
 // neighbors on the bookshelf.
 func (s *Server) onlineChapter(w http.ResponseWriter, r *http.Request, ls *library.Series, bid, uid string, t onlineTarget) error {
-	_, p, err := s.locate(r, t.rm, t.series, t.chapter)
+	_, p, err := s.locate(r.Context(), t.rm, t.series, t.chapter)
 	if err != nil {
 		return err
 	}
@@ -275,7 +275,7 @@ func (s *Server) onlineChapter(w http.ResponseWriter, r *http.Request, ls *libra
 // onlineArticle serves online novel unit uid, with its neighbors on the
 // bookshelf; its images come from the source.
 func (s *Server) onlineArticle(w http.ResponseWriter, r *http.Request, ls *library.Series, bid, uid string, t onlineTarget) error {
-	_, p, err := s.locate(r, t.rm, t.series, t.chapter)
+	_, p, err := s.locate(r.Context(), t.rm, t.series, t.chapter)
 	if err != nil {
 		return err
 	}

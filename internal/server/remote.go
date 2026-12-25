@@ -1,12 +1,12 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -109,7 +109,7 @@ func (s *Server) remote(id string) (*remote, bool) {
 }
 
 // detail returns the series detail, from the cache unless fresh is set.
-func (s *Server) detail(r *http.Request, rm *remote, sid string, fresh bool) (*source.SeriesDetail, error) {
+func (s *Server) detail(ctx context.Context, rm *remote, sid string, fresh bool) (*source.SeriesDetail, error) {
 	key := rm.cfg.ID + "/" + sid
 	s.rem.mu.Lock()
 	c, ok := s.rem.details[key]
@@ -117,7 +117,7 @@ func (s *Server) detail(r *http.Request, rm *remote, sid string, fresh bool) (*s
 	if ok && !fresh && time.Since(c.at) < detailTTL {
 		return c.d, nil
 	}
-	d, err := rm.src.Series(r.Context(), sid)
+	d, err := rm.src.Series(ctx, sid)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +420,7 @@ func (s *Server) remoteSeries(w http.ResponseWriter, r *http.Request, rm *remote
 			return
 		}
 	}
-	d, err := s.detail(r, rm, sid, true)
+	d, err := s.detail(r.Context(), rm, sid, true)
 	if err != nil {
 		remoteFail(w, err)
 		return
@@ -466,24 +466,20 @@ func (s *Server) remoteSeries(w http.ResponseWriter, r *http.Request, rm *remote
 }
 
 func (s *Server) remoteCover(w http.ResponseWriter, r *http.Request, rm *remote) {
-	rc, ct, err := rm.src.Cover(r.Context(), r.PathValue("sid"))
-	if err != nil {
-		remoteFail(w, err)
-		return
-	}
-	defer rc.Close()
-	proxyImage(w, rc, ct)
-}
-
-func proxyImage(w http.ResponseWriter, rc io.Reader, ct string) {
-	h := w.Header()
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-	h.Set("Content-Type", ct)
-	h.Set("Cache-Control", "private, max-age=86400")
-	h.Set("X-Content-Type-Options", "nosniff")
-	io.Copy(w, rc)
+	sid := r.PathValue("sid")
+	s.serveImage(w, r, imageKey("cover", rm.cfg.ID, sid), func(ctx context.Context, f *imageFetch) ([]byte, string, error) {
+		release, err := s.images.coverSlot(ctx, rm.cfg.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		defer release()
+		rc, ct, err := rm.src.Cover(ctx, sid)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := f.read(rc, maxImage)
+		return data, ct, err
+	})
 }
 
 // place is where a unit is in a series: its book, its title and the units
@@ -517,8 +513,8 @@ func neighbors(d *source.SeriesDetail, uid string) (place, bool) {
 
 // locate finds unit uid of series sid, fetching the chapter list again when
 // the cached one does not have it.
-func (s *Server) locate(r *http.Request, rm *remote, sid, uid string) (*source.SeriesDetail, place, error) {
-	d, err := s.detail(r, rm, sid, false)
+func (s *Server) locate(ctx context.Context, rm *remote, sid, uid string) (*source.SeriesDetail, place, error) {
+	d, err := s.detail(ctx, rm, sid, false)
 	if err != nil {
 		return nil, place{}, err
 	}
@@ -526,7 +522,7 @@ func (s *Server) locate(r *http.Request, rm *remote, sid, uid string) (*source.S
 		return d, p, nil
 	}
 	// The chapter list may have changed since it was cached.
-	if d, err = s.detail(r, rm, sid, true); err != nil {
+	if d, err = s.detail(ctx, rm, sid, true); err != nil {
 		return nil, place{}, err
 	}
 	if p, ok := neighbors(d, uid); ok {
@@ -537,7 +533,7 @@ func (s *Server) locate(r *http.Request, rm *remote, sid, uid string) (*source.S
 
 func (s *Server) remoteChapter(w http.ResponseWriter, r *http.Request, rm *remote) {
 	sid, uid := r.PathValue("sid"), r.PathValue("uid")
-	_, p, err := s.locate(r, rm, sid, uid)
+	_, p, err := s.locate(r.Context(), rm, sid, uid)
 	if err != nil {
 		remoteFail(w, err)
 		return
@@ -560,7 +556,7 @@ type remoteArticleResponse struct {
 // markdown resolve to remoteAsset.
 func (s *Server) remoteArticle(w http.ResponseWriter, r *http.Request, rm *remote) {
 	sid, uid := r.PathValue("sid"), r.PathValue("uid")
-	_, p, err := s.locate(r, rm, sid, uid)
+	_, p, err := s.locate(r.Context(), rm, sid, uid)
 	if err != nil {
 		remoteFail(w, err)
 		return
@@ -587,25 +583,18 @@ func (s *Server) remoteAsset(w http.ResponseWriter, r *http.Request, rm *remote)
 			return
 		}
 	}
-	rc, ct, err := rm.src.Asset(r.Context(), sid, r.PathValue("bid"), uid, path)
-	if err != nil {
-		remoteFail(w, err)
-		return
-	}
-	defer rc.Close()
-	if dir == "" {
-		proxyImage(w, rc, ct)
-		return
-	}
-	data, body, ok, err := readKept(rc, maxImage)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if ok {
-		s.keepAsset(dir, path, ct, data)
-	}
-	proxyImage(w, body, ct)
+	bid := r.PathValue("bid")
+	s.serveImage(w, r, imageKey("asset", rm.cfg.ID, sid, bid, uid, path), func(ctx context.Context, f *imageFetch) ([]byte, string, error) {
+		rc, ct, err := rm.src.Asset(ctx, sid, bid, uid, path)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := f.read(rc, maxImage)
+		if err == nil && dir != "" {
+			s.keepAsset(dir, path, ct, data)
+		}
+		return data, ct, err
+	})
 }
 
 func toPages(in []source.Page) []library.Page {
@@ -634,30 +623,21 @@ func (s *Server) serveRemotePage(w http.ResponseWriter, r *http.Request, rm *rem
 			return
 		}
 	}
-	_, p, err := s.locate(r, rm, sid, uid)
-	if err != nil {
-		remoteFail(w, err)
-		return
-	}
-	rc, ct, err := rm.src.OpenPage(r.Context(), sid, p.book, uid, index)
-	if err != nil {
-		remoteFail(w, err)
-		return
-	}
-	defer rc.Close()
-	if dir == "" {
-		proxyImage(w, rc, ct)
-		return
-	}
-	data, body, ok, err := readKept(rc, maxPage)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	if ok {
-		s.keepPage(dir, index, ct, data)
-	}
-	proxyImage(w, body, ct)
+	s.serveImage(w, r, imageKey("page", rm.cfg.ID, sid, uid, strconv.Itoa(index)), func(ctx context.Context, f *imageFetch) ([]byte, string, error) {
+		_, p, err := s.locate(ctx, rm, sid, uid)
+		if err != nil {
+			return nil, "", err
+		}
+		rc, ct, err := rm.src.OpenPage(ctx, sid, p.book, uid, index)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := f.read(rc, maxPage)
+		if err == nil && dir != "" {
+			s.keepPage(dir, index, ct, data)
+		}
+		return data, ct, err
+	})
 }
 
 func (s *Server) remoteProgress(w http.ResponseWriter, r *http.Request, rm *remote) {
@@ -737,7 +717,7 @@ func (s *Server) remoteFinished(w http.ResponseWriter, r *http.Request, rm *remo
 		return
 	}
 	sid := r.PathValue("sid")
-	_, p, err := s.locate(r, rm, sid, req.Unit)
+	_, p, err := s.locate(r.Context(), rm, sid, req.Unit)
 	if err != nil {
 		remoteFail(w, err)
 		return
