@@ -163,6 +163,18 @@ export class LorekNovelReader extends LitElement {
       .chap-nav span {
         padding: 6px 0;
       }
+      .spinner {
+        min-height: 60dvh;
+      }
+      /* a unit that loads at once does not flash it */
+      .spinner span {
+        animation: appear 0s 0.15s both;
+      }
+      @keyframes appear {
+        from {
+          visibility: hidden;
+        }
+      }
       .backdrop {
         position: fixed;
         inset: 0;
@@ -232,6 +244,7 @@ export class LorekNovelReader extends LitElement {
     `,
   ];
 
+  private loading: AbortController | null = null;
   private saveTimer = 0;
   private lastSent = 0;
   private finishedSent = false;
@@ -263,6 +276,7 @@ export class LorekNovelReader extends LitElement {
 
   override disconnectedCallback(): void {
     this.flush();
+    this.loading?.abort();
     this.stopImages();
     window.removeEventListener("scroll", this.onScroll);
     window.removeEventListener("keydown", this.onKey);
@@ -281,6 +295,11 @@ export class LorekNovelReader extends LitElement {
 
   private async load() {
     const { remote, sid, bid, uid } = this;
+    // A slow source must not keep the connections other requests need.
+    this.loading?.abort();
+    const { signal } = (this.loading = new AbortController());
+    const same = this.series?.id === sid && this.series.remote === remote;
+    if (!same) this.series = null;
     this.article = null;
     this.error = "";
     this.restored = false;
@@ -288,17 +307,18 @@ export class LorekNovelReader extends LitElement {
     this.position = 0;
     this.hash = location.hash;
     try {
-      const same = this.series?.id === sid && this.series.remote === remote;
       const [a, s] = await Promise.all([
-        remote ? api.remoteArticle(remote, sid, uid) : api.getArticle(sid, bid, uid).then((a) => ({ ...a, book: bid })),
-        same ? Promise.resolve(this.series!) : loadSeries(remote, sid),
+        remote ? api.remoteArticle(remote, sid, uid, signal) : api.getArticle(sid, bid, uid, signal).then((a) => ({ ...a, book: bid })),
+        // shown at once, for moving on while the unit loads
+        same ? Promise.resolve(this.series!) : loadSeries(remote, sid, signal).then((s) => (signal.aborted ? s : (this.series = s))),
       ]);
-      if (remote !== this.remote || sid !== this.sid || bid !== this.bid || uid !== this.uid) return;
+      if (signal.aborted) return;
       this.article = a;
       this.book = a.book;
       this.series = s;
       document.title = `${a.title} - ${s.name}`;
     } catch (e) {
+      if (signal.aborted) return;
       this.error = e instanceof Error ? e.message : String(e);
     }
   }
@@ -440,25 +460,25 @@ export class LorekNovelReader extends LitElement {
     ];
   }
 
-  private refLabel(r: UnitRef): string {
-    return r.book !== this.book ? `${r.bookTitle} ${r.title}` : r.title;
+  private refLabel(r: UnitRef, book: string): string {
+    return r.book !== book ? `${r.bookTitle} ${r.title}` : r.title;
   }
 
-  private chapNav() {
-    const a = this.article!;
+  private chapNav(a: { prev: UnitRef | null; next: UnitRef | null }, book = this.book) {
     return html`<nav class="chap-nav" style=${`max-width:${this.settings!.maxWidth}em`}>
       ${a.prev
         ? html`<a class="prev" href=${this.unitHref(a.prev)} @click=${(e: Event) => {
             e.preventDefault();
             replaceRoute(this.unitHref(a.prev!));
-          }}>← 上一篇<small>${this.refLabel(a.prev)}</small></a>`
+          }}>← 上一篇<small>${this.refLabel(a.prev, book)}</small></a>`
         : html`<span class="prev disabled">← 上一篇</span>`}
       <a href=${this.backHref()} class="muted">目錄</a>
       ${a.next
         ? html`<a class="next" href=${this.unitHref(a.next)} @click=${(e: Event) => {
             e.preventDefault();
-            this.goNext();
-          }}>下一篇 →<small>${this.refLabel(a.next)}</small></a>`
+            if (this.article) this.goNext();
+            else replaceRoute(this.unitHref(a.next!));
+          }}>下一篇 →<small>${this.refLabel(a.next, book)}</small></a>`
         : html`<span class="next disabled">已是最後一篇</span>`}
     </nav>`;
   }
@@ -504,11 +524,18 @@ export class LorekNovelReader extends LitElement {
     const ser = this.series;
     const back = this.backHref();
     const root = this.rootCrumbs();
-    if (this.error) {
-      return html`<div class="reader-top"><lorek-nav .crumbs=${root} .fallback=${back}></lorek-nav></div><div class="empty">${this.error}</div>`;
-    }
-    if (!a || !s || !ser) {
-      return html`<div class="reader-top"><lorek-nav .crumbs=${root} .fallback=${back}></lorek-nav></div><div class="spinner">載入中…</div>`;
+    if (this.error || !a || !s || !ser) {
+      // The way back, and to the units before and after, stays. The bar is
+      // left as it was, so that it does not flash; a tap shows it.
+      const { self, prev, next } = api.around(ser?.units ?? [], this.uid, this.remote ? undefined : this.bid);
+      const crumbs = [...root, { label: ser?.name ?? "系列", href: back }, ...(self ? [{ label: self.title }] : [])];
+      return html`<div class="reader-top ${this.barHidden && !this.error ? "hide" : ""}">
+          <lorek-nav .crumbs=${crumbs} .fallback=${back}></lorek-nav>
+          <div class="t m-only">${self?.title ?? ""}</div>
+        </div>
+        <div class="spacer m-only"></div>
+        ${s && self ? this.chapNav({ prev, next }, self.book) : ""}
+        ${this.error ? html`<div class="empty">${this.error}</div>` : html`<div class="spinner" @click=${() => (this.barHidden = !this.barHidden)}><span>載入中…</span></div>`}`;
     }
     const book = ser.books.find((b) => b.id === this.book);
     const bookTitle = book && book.id !== "-" ? book.title : "";
@@ -531,7 +558,7 @@ export class LorekNovelReader extends LitElement {
       </div>
       <div class="spacer m-only"></div>
       ${this.panel ? this.renderPanel() : ""}
-      ${this.chapNav()}
+      ${this.chapNav(a)}
       <article
         class="novel"
         style=${`max-width:${s.maxWidth}em;font-size:${s.fontSize}px;line-height:${s.lineHeight}`}
@@ -543,7 +570,7 @@ export class LorekNovelReader extends LitElement {
       >
         ${startsWithHeading ? "" : html`<h2>${a.title}</h2>`} ${unsafeHTML(body)}
       </article>
-      ${this.chapNav()}
+      ${this.chapNav(a)}
       <lorek-read-progress .value=${this.position} ?off=${!this.barHidden || this.panel}></lorek-read-progress>
     </div>`;
   }
@@ -556,14 +583,15 @@ interface ReaderSeries {
   name: string;
   progress: Progress | null;
   books: { id: string; title: string }[];
+  units: UnitRef[];
   sourceName?: string;
 }
 
-async function loadSeries(remote: string, sid: string): Promise<ReaderSeries> {
+async function loadSeries(remote: string, sid: string, signal: AbortSignal): Promise<ReaderSeries> {
   if (remote) {
-    const r = await api.remoteSeries(remote, sid);
-    return { id: r.id, remote, name: r.name, progress: r.progress, books: r.books, sourceName: r.source.name };
+    const r = await api.remoteSeries(remote, sid, false, signal);
+    return { id: r.id, remote, name: r.name, progress: r.progress, books: r.books, units: api.unitRefs(r), sourceName: r.source.name };
   }
-  const s = await api.getSeries(sid);
-  return { id: s.id, remote: "", name: s.name, progress: s.progress, books: s.books };
+  const s = await api.getSeries(sid, signal);
+  return { id: s.id, remote: "", name: s.name, progress: s.progress, books: s.books, units: api.unitRefs(s) };
 }

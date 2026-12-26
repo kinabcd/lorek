@@ -222,6 +222,13 @@ export class LorekComicReader extends LitElement {
           visibility: hidden;
         }
       }
+      .msg.waiting {
+        cursor: pointer;
+      }
+      /* a chapter that loads at once does not flash it */
+      .msg.waiting > * {
+        animation: appear 0s 0.15s both;
+      }
       .msg {
         position: fixed;
         inset: 0;
@@ -263,6 +270,8 @@ export class LorekComicReader extends LitElement {
   private wheelAt = 0;
   private preloads: HTMLImageElement[] = [];
   private preloading: AbortController | null = null; // of an online source
+  private loading: AbortController | null = null; // of the chapter
+  private barsAsked = false; // the bars were opened while the chapter loads
 
   private observer: IntersectionObserver | null = null;
   private endObserver: IntersectionObserver | null = null;
@@ -284,6 +293,7 @@ export class LorekComicReader extends LitElement {
 
   override disconnectedCallback(): void {
     this.flush();
+    this.loading?.abort();
     this.preloading?.abort();
     window.removeEventListener("keydown", this.onKey);
     window.removeEventListener("scroll", this.onScroll);
@@ -306,18 +316,24 @@ export class LorekComicReader extends LitElement {
 
   private async load() {
     const { remote, sid, bid, uid } = this;
+    // A slow source must not keep the connections other requests need.
+    this.loading?.abort();
+    const { signal } = (this.loading = new AbortController());
+    if (this.series && (this.series.id !== sid || ("source" in this.series ? this.series.source.id : "") !== remote)) this.series = null;
     this.chapter = null;
+    this.barsAsked = false;
     this.error = "";
     this.finishedSent = false;
     this.sizes = new Map();
     this.visible.clear();
     try {
       const [c, s, cfg] = await Promise.all([
-        remote ? api.remoteChapter(remote, sid, uid) : api.getChapter(sid, bid, uid),
-        remote ? api.remoteSeries(remote, sid) : api.getSeries(sid),
+        remote ? api.remoteChapter(remote, sid, uid, signal) : api.getChapter(sid, bid, uid, signal),
+        // shown at once, for moving on while the chapter loads
+        (remote ? api.remoteSeries(remote, sid, false, signal) : api.getSeries(sid, signal)).then((s) => (signal.aborted ? s : (this.series = s))),
         loadConfig().then((x) => x.comic, () => defaults),
       ]);
-      if (remote !== this.remote || sid !== this.sid || bid !== this.bid || uid !== this.uid) return;
+      if (signal.aborted) return;
       this.cfg = cfg;
       this.series = s;
       this.mode = (s.viewMode || cfg.defaultViewMode) as ViewMode;
@@ -338,12 +354,13 @@ export class LorekComicReader extends LitElement {
       this.fetched = new Map();
       this.held = "";
       this.restorePending = true;
-      this.bars = false;
+      this.bars = this.barsAsked;
       document.title = `${c.title} - ${s.name}`;
       this.resetZoom();
       this.syncURL();
       this.save(true);
     } catch (e) {
+      if (signal.aborted) return;
       this.error = e instanceof Error ? e.message : String(e);
     }
   }
@@ -532,11 +549,11 @@ export class LorekComicReader extends LitElement {
     return this.remote ? href("remote", this.remote, "read", this.sid, unit) : href("read", "comic", this.sid, book, unit);
   }
 
-  private crumbs(s: Series | RemoteSeries, chapter: string): Crumb[] {
+  private crumbs(s: Series | RemoteSeries | null, chapter: string): Crumb[] {
     const root: Crumb[] = this.remote
-      ? [{ label: "探索", href: href("explore") }, { label: "source" in s ? s.source.name : this.remote, href: href("explore", this.remote) }]
+      ? [{ label: "探索", href: href("explore") }, { label: s && "source" in s ? s.source.name : this.remote, href: href("explore", this.remote) }]
       : [{ label: "書架", href: "#/" }];
-    return [...root, { label: s.name, href: this.seriesHref() }, { label: chapter }];
+    return [...root, { label: s?.name ?? "系列", href: this.seriesHref() }, ...(chapter ? [{ label: chapter }] : [])];
   }
 
   private seriesHref(): string {
@@ -888,14 +905,39 @@ export class LorekComicReader extends LitElement {
     </div>`;
   }
 
+  // renderChapters is the row of buttons for the chapters before and after.
+  private renderChapters(prev: UnitRef | null, next: UnitRef | null, count: string) {
+    const rtl = this.readDir === "rtl" && this.mode === "single";
+    return html`<div class="ob-row" style=${rtl ? "flex-direction:row-reverse" : ""}>
+      <button class="btn sm" ?disabled=${!prev} @click=${() => this.goto(prev, false)} title="上一章">
+        ⏮<span class="d-only">&nbsp;上一章${prev ? " " + prev.title : ""}</span></button>
+      <span class="count">${count}</span>
+      <button class="btn sm" ?disabled=${!next} @click=${() => this.goto(next, false)} title="下一章">
+        <span class="d-only">下一章${next ? " " + next.title : ""}&nbsp;</span>⏭</button>
+    </div>`;
+  }
+
+  // renderWaiting is shown while the chapter loads, or when it could not be.
+  // The bars are there to go back or on to another chapter: while it loads
+  // they stay open or closed as they were, so that they do not flash, and a
+  // tap anywhere opens them.
+  private renderWaiting(body: unknown) {
+    const s = this.series;
+    const hide = this.bars || this.error ? "" : "hide";
+    const toggle = () => (this.bars = this.barsAsked = !this.bars);
+    const { self, prev, next } = api.around(s ? api.unitRefs(s) : [], this.uid, this.remote ? undefined : this.bid);
+    return html`<div class="msg ${this.error ? "" : "waiting"}" @click=${this.error ? null : toggle}><div>${body}</div></div>
+      <div class="overlay-top ${hide}">
+        <lorek-nav .crumbs=${this.crumbs(s, self?.title ?? "")} .fallback=${this.seriesHref()}></lorek-nav>
+        <div class="t m-only"><b>${self?.title ?? ""}</b><small>${s?.name ?? ""}</small></div>
+      </div>
+      ${prev || next ? html`<div class="overlay-bottom ${hide}">${this.renderChapters(prev, next, "")}</div>` : ""}`;
+  }
+
   private renderBottom() {
     const c = this.chapter!;
     const n = c.pages.length;
     const rtl = this.readDir === "rtl" && this.mode === "single";
-    const prevBtn = html`<button class="btn sm" ?disabled=${!c.prev} @click=${() => this.goto(c.prev, false)} title="上一章">
-      ⏮<span class="d-only">&nbsp;上一章${c.prev ? " " + c.prev.title : ""}</span></button>`;
-    const nextBtn = html`<button class="btn sm" ?disabled=${!c.next} @click=${() => this.goto(c.next, false)} title="下一章">
-      <span class="d-only">下一章${c.next ? " " + c.next.title : ""}&nbsp;</span>⏭</button>`;
     return html`<div class="overlay-bottom ${this.bars ? "" : "hide"}">
       <div class="slider" style=${rtl ? "direction:rtl" : ""}>
         <span>1</span>
@@ -908,9 +950,7 @@ export class LorekComicReader extends LitElement {
           }} />
         <span>${n}</span>
       </div>
-      <div class="ob-row" style=${rtl ? "flex-direction:row-reverse" : ""}>
-        ${prevBtn}<span class="count">${this.slider + 1} / ${n}</span>${nextBtn}
-      </div>
+      ${this.renderChapters(c.prev, c.next, `${this.slider + 1} / ${n}`)}
     </div>`;
   }
 
@@ -970,9 +1010,9 @@ export class LorekComicReader extends LitElement {
 
   override render() {
     if (this.error) {
-      return html`<div class="msg"><div>${this.error}<br /><br /><a class="btn" href=${this.seriesHref()}>回系列</a></div></div>`;
+      return this.renderWaiting(html`${this.error}<br /><br /><a class="btn" href=${this.seriesHref()}>回系列</a>`);
     }
-    if (!this.chapter || !this.series) return html`<div class="msg">載入中…</div>`;
+    if (!this.chapter || !this.series) return this.renderWaiting("載入中…");
     return this.mode === "single" ? this.renderSingle() : this.renderWebtoon();
   }
 }

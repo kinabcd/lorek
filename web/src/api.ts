@@ -294,8 +294,9 @@ function errorText(status: number, msg: string): string {
   }
 }
 
-function json<T>(method: string, url: string, body?: unknown): Promise<T> {
+function json<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   return request<T>(method, url, {
+    ...(signal ? { signal } : {}),
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).then((r) => r.data);
@@ -345,7 +346,7 @@ export function coverURL(id: string, version: string): string {
 
 // ---- series ----
 
-export const getSeries = (sid: string) => json<Series>("GET", `/api/series/${path(sid)}`);
+export const getSeries = (sid: string, signal?: AbortSignal) => json<Series>("GET", `/api/series/${path(sid)}`, undefined, signal);
 export const createSeries = (folder: string, type: Kind, meta: EditableMeta) =>
   json<Series>("POST", "/api/series", { folder, type, ...meta });
 export const renameSeries = (sid: string, folder: string) => json<Series>("PATCH", `/api/series/${path(sid)}`, { folder });
@@ -429,8 +430,8 @@ export const deleteUnit = (kind: "novel" | "comic", sid: string, bid: string, ui
 
 // ---- novels ----
 
-export async function getArticle(sid: string, bid: string, uid: string): Promise<Article> {
-  const { data, res } = await request<Omit<Article, "etag">>("GET", unitBase("novel", sid, bid, uid));
+export async function getArticle(sid: string, bid: string, uid: string, signal?: AbortSignal): Promise<Article> {
+  const { data, res } = await request<Omit<Article, "etag">>("GET", unitBase("novel", sid, bid, uid), signal ? { signal } : {});
   return { ...data, etag: res.headers.get("ETag") ?? "" };
 }
 
@@ -463,8 +464,8 @@ export function assetBase(sid: string, bid: string): string {
 
 // ---- comics ----
 
-export async function getChapter(sid: string, bid: string, uid: string): Promise<Chapter> {
-  const { data, res } = await request<Omit<Chapter, "etag">>("GET", unitBase("comic", sid, bid, uid));
+export async function getChapter(sid: string, bid: string, uid: string, signal?: AbortSignal): Promise<Chapter> {
+  const { data, res } = await request<Omit<Chapter, "etag">>("GET", unitBase("comic", sid, bid, uid), signal ? { signal } : {});
   return { ...data, etag: res.headers.get("ETag") ?? "" };
 }
 
@@ -569,6 +570,23 @@ export interface RemoteSeries {
   localBook: string;
 }
 
+// unitRefs lists the units of a series in reading order.
+export function unitRefs(s: Series | RemoteSeries): UnitRef[] {
+  if ("source" in s) {
+    const titles = new Map(s.books.map((b) => [b.id, b.title]));
+    return s.chapters.map((c) => ({ book: c.book, unit: c.id, title: c.title, bookTitle: titles.get(c.book) ?? "", type: "" }));
+  }
+  return s.books.flatMap((b) => b.units.map((u) => ({ book: b.id, unit: u.id, title: u.title, bookTitle: b.title, type: b.type })));
+}
+
+// around finds a unit in refs, and the ones before and after it. Unit IDs of
+// an online series are unique in it, so book may be left out.
+export function around(refs: UnitRef[], unit: string, book?: string): { self?: UnitRef; prev: UnitRef | null; next: UnitRef | null } {
+  const i = refs.findIndex((r) => r.unit === unit && (book === undefined || r.book === book));
+  if (i < 0) return { prev: null, next: null };
+  return { self: refs[i]!, prev: refs[i - 1] ?? null, next: refs[i + 1] ?? null };
+}
+
 // An entry of the reading history: a bookshelf series (series), or an
 // online one (source and remote).
 export interface HistoryItem {
@@ -647,19 +665,19 @@ export function remoteBrowse(
   return json("GET", `/api/remote/${path(rid)}/browse?${q}`);
 }
 
-export const remoteSeries = (rid: string, sid: string, refresh = false) =>
-  json<RemoteSeries>("GET", rbase(rid, sid) + (refresh ? "?refresh=1" : ""));
+export const remoteSeries = (rid: string, sid: string, refresh = false, signal?: AbortSignal) =>
+  json<RemoteSeries>("GET", rbase(rid, sid) + (refresh ? "?refresh=1" : ""), undefined, signal);
 
 export const remoteCoverURL = (rid: string, sid: string) => `${rbase(rid, sid)}/cover`;
 
-export const remoteChapter = (rid: string, sid: string, uid: string) =>
-  json<Omit<Chapter, "etag">>("GET", `${rbase(rid, sid)}/chapter/${path(uid)}`).then((c) => ({ ...c, etag: "" }));
+export const remoteChapter = (rid: string, sid: string, uid: string, signal?: AbortSignal) =>
+  json<Omit<Chapter, "etag">>("GET", `${rbase(rid, sid)}/chapter/${path(uid)}`, undefined, signal).then((c) => ({ ...c, etag: "" }));
 
 export const remotePageURL = (rid: string, sid: string, uid: string, index: number) => `${rbase(rid, sid)}/chapter/${path(uid)}/${index}`;
 
 // remoteArticle is a unit of an online novel, with the book it is in.
-export const remoteArticle = (rid: string, sid: string, uid: string) =>
-  json<Omit<Article, "etag"> & { book: string }>("GET", `${rbase(rid, sid)}/article/${path(uid)}`).then((a) => ({ ...a, etag: "" }));
+export const remoteArticle = (rid: string, sid: string, uid: string, signal?: AbortSignal) =>
+  json<Omit<Article, "etag"> & { book: string }>("GET", `${rbase(rid, sid)}/article/${path(uid)}`, undefined, signal).then((a) => ({ ...a, etag: "" }));
 
 // remoteAssetBase is where relative image paths of an online novel unit
 // resolve.
