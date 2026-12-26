@@ -122,10 +122,10 @@ func TestBookSources(t *testing.T) {
 	}
 	waitJob(t, e, job.ID)
 	ser, _ := e.lib.Series(job.Local)
-	if _, ok := ser.OriginUnit("本篇", "11"); !ok {
+	if _, _, ok := ser.OriginUnit("本篇", "11"); !ok {
 		t.Fatal("chapter 1 not in 本篇")
 	}
-	if _, ok := ser.OriginUnit("外傳", "12"); !ok {
+	if _, _, ok := ser.OriginUnit("外傳", "12"); !ok {
 		t.Fatal("chapter 2 not in 外傳")
 	}
 	if b := ser.FindBook("外傳"); fileUnits(b) != 1 || b.Origin.Source != "nas" {
@@ -164,10 +164,10 @@ func TestBookSources(t *testing.T) {
 		waitJob(t, e, res.Job.ID)
 	}
 	ser, _ = e.lib.Series(job.Local)
-	if _, ok := ser.OriginUnit("本篇", "13"); !ok {
+	if _, _, ok := ser.OriginUnit("本篇", "13"); !ok {
 		t.Fatal("chapter 3 not in 本篇")
 	}
-	if _, ok := ser.OriginUnit("外傳", "13"); !ok {
+	if _, _, ok := ser.OriginUnit("外傳", "13"); !ok {
 		t.Fatal("chapter 3 not in 外傳")
 	}
 

@@ -238,6 +238,23 @@ func (l *Library) MergeSeries(target string, from []string) (*Series, *MergePlan
 			}
 		}
 	}
+	// Units moved to another book of their series follow it to its new name.
+	for _, s := range append([]*Series{t}, st.from...) {
+		names, own := map[string]string{}, map[string]*Origin{}
+		for _, mb := range st.Books {
+			if mb.Series != s.ID {
+				continue
+			}
+			names[mb.From] = mb.To
+			if o := m.Origins[mb.To]; o != nil {
+				own[mb.To] = o
+			}
+		}
+		if len(own) > 0 {
+			m.Origins = maps.Clone(m.Origins)
+			maps.Copy(m.Origins, renameRefs(own, names))
+		}
+	}
 	if err := l.writeMeta(t.ID, m); err != nil {
 		return nil, nil, err
 	}

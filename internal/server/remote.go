@@ -454,8 +454,8 @@ func (s *Server) remoteSeries(w http.ResponseWriter, r *http.Request, rm *remote
 			}
 			if local != nil {
 				if lb := local.OriginBook(rm.cfg.ID, sid, b.ID); lb != nil {
-					if lu, ok := local.OriginUnit(lb.ID, u.ID); ok {
-						c.Downloaded = lb.ID + "/" + lu
+					if book, lu, ok := local.OriginUnit(lb.ID, u.ID); ok {
+						c.Downloaded = book + "/" + lu
 					}
 				}
 			}

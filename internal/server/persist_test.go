@@ -69,7 +69,7 @@ func TestDownloadsSurviveRestart(t *testing.T) {
 	}
 	ser, _ := e.lib.Series(job.Local)
 	for _, c := range []string{"11", "12", "13", "14"} {
-		if _, ok := ser.OriginUnit("-", c); !ok {
+		if _, _, ok := ser.OriginUnit("-", c); !ok {
 			t.Fatalf("chapter %s missing", c)
 		}
 	}

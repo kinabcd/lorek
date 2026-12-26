@@ -8,8 +8,9 @@ import (
 )
 
 // Online units: the chapters of the online series a book is linked to that
-// are neither downloaded nor hidden are units of the book too, with ID
-// OnlinePrefix + the chapter ID and mode ModeOnline. They are read through
+// are neither downloaded nor hidden are units of the book too, or of another
+// one of the series they were moved to, with ID OnlinePrefix + the chapter ID
+// and mode ModeOnline. They are read through
 // the source, ordered with the other units, and their reading progress is
 // kept in progress.json like theirs; a download turns one into a file unit
 // in its place.
@@ -38,32 +39,117 @@ func OnlineChapter(uid string) (string, bool) {
 	return ch, ok && ch != ""
 }
 
-// addOnlineUnits puts the online units into the books linked to a source.
-// Those listed in the manual order go where it says; the others go after the
-// unit of the chapter before them in the source, or first when there is none.
+// onlineBook returns the book the online unit of remote chapter ch of book
+// bid belongs in: bid, or the one it was moved to while that can hold it.
+func (s *Series) onlineBook(bid, ch string) string {
+	b := s.FindBook(bid)
+	if b == nil || b.Origin == nil {
+		return bid
+	}
+	to, uid := unitAt(bid, b.Origin.Units[ch])
+	if to == bid || uid != OnlineUnit(ch) || !s.holdsOnline(b, to, ch) {
+		return bid
+	}
+	return to
+}
+
+// holdsOnline reports whether book to can hold the online unit of chapter ch
+// of book from: no other chapter has its ID there.
+func (s *Series) holdsOnline(from *Book, to, ch string) bool {
+	t := s.FindBook(to)
+	if t == nil || t.Type != from.Type || t.Origin != nil && t.Origin.lists(ch) {
+		return false
+	}
+	for i := range s.Books {
+		o := &s.Books[i]
+		if o.ID == from.ID {
+			return true // the first of them has it
+		}
+		if o.Origin != nil && o.Origin.Units[ch] == to+"/"+OnlineUnit(ch) && o.Origin.lists(ch) {
+			return false
+		}
+	}
+	return true
+}
+
+// OnlineSource returns the book whose linked online book has the chapter of
+// online unit uid of book bid, and the chapter: bid itself, or the book the
+// unit was moved from. It is nil when there is none. The unit may be hidden,
+// or downloaded since.
+func (s *Series) OnlineSource(bid, uid string) (*Book, string) {
+	ch, ok := OnlineChapter(uid)
+	b := s.FindBook(bid)
+	if !ok || b == nil {
+		return nil, ""
+	}
+	if b.Origin != nil && b.Origin.lists(ch) {
+		return b, ch
+	}
+	for i := range s.Books {
+		x := &s.Books[i]
+		if x.Origin != nil && x.Origin.lists(ch) && x.Origin.Units[ch] == refTo(x.ID, bid, uid) {
+			return x, ch
+		}
+	}
+	return nil, ""
+}
+
+// addOnlineUnits puts the online units into the books linked to a source,
+// or those they were moved to. Those listed in the manual order go where it
+// says; the others go after the unit of the chapter before them in the
+// source, or first when there is none, and in another book last.
 func (s *Series) addOnlineUnits(order *Order) {
+	own, moved := make([]map[string]Unit, len(s.Books)), map[string][]Unit{}
 	for i := range s.Books {
 		b := &s.Books[i]
 		o := b.Origin
-		if o == nil || len(o.Chapters) == 0 {
+		if o == nil {
 			continue
 		}
+		local := map[string]bool{}
+		for _, u := range b.Units {
+			local[u.ID] = true
+		}
+		own[i] = map[string]Unit{}
+		for _, ch := range o.Chapters {
+			if o.IsHidden(ch.ID) {
+				continue
+			}
+			to := b.ID
+			if ref := o.Units[ch.ID]; ref != "" {
+				if local[ref] {
+					continue // downloaded
+				}
+				if _, _, ok := s.OriginUnit(b.ID, ch.ID); ok {
+					continue // downloaded, and moved to another book
+				}
+				to = s.onlineBook(b.ID, ch.ID)
+			}
+			u := Unit{ID: OnlineUnit(ch.ID), Title: ch.Title, Mode: ModeOnline}
+			u.Finished = s.Progress.isFinished(to, u.ID)
+			if to == b.ID {
+				own[i][u.ID] = u
+			} else {
+				moved[to] = append(moved[to], u)
+			}
+		}
+	}
+	for i := range s.Books {
+		b := &s.Books[i]
 		local := map[string]Unit{}
 		for _, u := range b.Units {
 			local[u.ID] = u
 		}
 		online := map[string]Unit{}
-		for _, ch := range o.Chapters {
-			if uid := o.Units[ch.ID]; uid != "" {
-				if _, ok := local[uid]; ok {
-					continue // downloaded
-				}
+		for id, u := range own[i] {
+			if local[id].ID == "" {
+				online[id] = u
 			}
-			id := OnlineUnit(ch.ID)
-			if o.IsHidden(ch.ID) || local[id].ID != "" {
-				continue
+		}
+		for _, u := range moved[b.ID] {
+			if local[u.ID].ID == "" {
+				online[u.ID] = u
 			}
-			online[id] = Unit{ID: id, Title: ch.Title, Mode: ModeOnline, Finished: s.Progress.isFinished(b.ID, id)}
 		}
 		if len(online) == 0 {
 			continue
@@ -82,30 +168,37 @@ func (s *Series) addOnlineUnits(order *Order) {
 			}
 		}
 		list := applyOrder(names, orderUnits)
-		// unitOf is the unit standing for a chapter in the list, or "".
-		unitOf := func(ch string) string {
-			if uid := o.Units[ch]; uid != "" {
-				if _, ok := local[uid]; ok {
-					return uid
+		if o := b.Origin; o != nil {
+			// unitOf is the unit standing for a chapter in the list, or "".
+			unitOf := func(ch string) string {
+				if uid := o.Units[ch]; uid != "" {
+					if _, ok := local[uid]; ok {
+						return uid
+					}
+				}
+				if id := OnlineUnit(ch); slices.Contains(list, id) {
+					return id
+				}
+				return ""
+			}
+			anchor := ""
+			for _, ch := range o.Chapters {
+				id := OnlineUnit(ch.ID)
+				if _, ok := online[id]; ok && !slices.Contains(list, id) {
+					at := 0
+					if anchor != "" {
+						at = slices.Index(list, anchor) + 1
+					}
+					list = slices.Insert(list, at, id)
+				}
+				if u := unitOf(ch.ID); u != "" {
+					anchor = u
 				}
 			}
-			if id := OnlineUnit(ch); slices.Contains(list, id) {
-				return id
-			}
-			return ""
 		}
-		anchor := ""
-		for _, ch := range o.Chapters {
-			id := OnlineUnit(ch.ID)
-			if _, ok := online[id]; ok && !slices.Contains(list, id) {
-				at := 0
-				if anchor != "" {
-					at = slices.Index(list, anchor) + 1
-				}
-				list = slices.Insert(list, at, id)
-			}
-			if u := unitOf(ch.ID); u != "" {
-				anchor = u
+		for _, u := range moved[b.ID] {
+			if _, ok := online[u.ID]; ok && !slices.Contains(list, u.ID) {
+				list = append(list, u.ID)
 			}
 		}
 		units := make([]Unit, 0, len(list))
@@ -123,12 +216,78 @@ func (s *Series) addOnlineUnits(order *Order) {
 // isOnlineChapter reports whether uid is an online unit of book bid, hidden
 // or not: progress may be kept for a hidden one read from the source.
 func (s *Series) isOnlineChapter(bid, uid string) bool {
-	ch, ok := OnlineChapter(uid)
-	b := s.FindBook(bid)
-	if !ok || b == nil || b.Origin == nil {
-		return false
+	b, _ := s.OnlineSource(bid, uid)
+	return b != nil
+}
+
+// moveOnline moves online unit uid of book bid of series s to the end of book
+// toBook. It is a chapter of the online book it came from still: a download
+// goes to toBook.
+func (l *Library) moveOnline(s *Series, bid, uid, toBook string) (*Series, error) {
+	if toBook == bid {
+		return l.done(s.ID)
 	}
-	return slices.ContainsFunc(b.Origin.Chapters, func(c OriginChapter) bool { return c.ID == ch })
+	from, ch := s.OnlineSource(bid, uid)
+	to := s.FindBook(toBook)
+	if from == nil || to == nil {
+		return nil, ErrNotFound
+	}
+	if _, u := s.FindUnit(toBook, uid); u != nil || toBook != from.ID && !s.holdsOnline(from, toBook, ch) {
+		return nil, invalid("「%s」已有相同編號的線上章節", to.Title)
+	}
+	m := metaForWrite(s)
+	n := *from.Origin
+	n.Units = maps.Clone(n.Units)
+	if n.Units == nil {
+		n.Units = map[string]string{}
+	}
+	if toBook == from.ID {
+		delete(n.Units, ch)
+	} else {
+		n.Units[ch] = refTo(from.ID, toBook, uid)
+	}
+	m.Origins = maps.Clone(m.Origins)
+	m.Origins[from.ID] = &n
+	dropFromOrder(&m, bid, []string{uid})
+	// The order is written down, so that the download keeps the place.
+	o := Order{}
+	if m.Order != nil {
+		o = *m.Order
+	}
+	o.Units = cloneMap(o.Units)
+	list := make([]string, 0, len(to.Units)+1)
+	for _, u := range to.Units {
+		list = append(list, u.ID)
+	}
+	o.Units[toBook] = append(list, uid)
+	m.Order = &o
+	if err := l.writeMeta(s.ID, m); err != nil {
+		return nil, err
+	}
+	if p := moveUnitProgress(s.Progress, bid, uid, toBook, uid); p != nil {
+		if err := l.writeProgress(s.ID, *p); err != nil {
+			return nil, err
+		}
+	}
+	return l.done(s.ID)
+}
+
+// moveUnitProgress returns progress p, which may be nil, after unit uid of
+// book bid became nid in book toBook.
+func moveUnitProgress(p *Progress, bid, uid, toBook, nid string) *Progress {
+	if p == nil {
+		return nil
+	}
+	n := *p
+	if n.Book == bid && n.Unit == uid {
+		n.Book, n.Unit = toBook, nid
+	}
+	if p.isFinished(bid, uid) {
+		n.Finished = cloneMap(n.Finished)
+		n.setFinished(bid, uid, false)
+		n.setFinished(toBook, nid, true)
+	}
+	return &n
 }
 
 // SetCatalog records the chapters of the online series book bid is linked
@@ -236,22 +395,18 @@ func (l *Library) ImportOnlineProgress(sid, bid string, finished []string, at *O
 	if b == nil || b.Origin == nil {
 		return nil, invalid("book has no origin")
 	}
-	unitOf := func(ch string) string {
-		if uid, ok := s.OriginUnit(bid, ch); ok {
-			return uid
-		}
-		return OnlineUnit(ch)
-	}
 	p := Progress{}
 	if s.Progress != nil {
 		p = *s.Progress
 		p.Finished = maps.Clone(p.Finished)
 	}
 	for _, ch := range finished {
-		p.setFinished(bid, unitOf(ch), true)
+		book, uid := s.ChapterUnit(bid, ch)
+		p.setFinished(book, uid, true)
 	}
 	if at != nil && (p.Unit == "" || at.UpdatedAt.After(p.UpdatedAt)) {
-		p.Book, p.Unit, p.Page, p.Position, p.UpdatedAt = bid, unitOf(at.Chapter), at.Page, at.Position, at.UpdatedAt
+		p.Book, p.Unit = s.ChapterUnit(bid, at.Chapter)
+		p.Page, p.Position, p.UpdatedAt = at.Page, at.Position, at.UpdatedAt
 	}
 	if err := l.writeProgress(sid, p); err != nil {
 		return nil, err
@@ -268,12 +423,12 @@ func (s *Series) OnlineProgress(bid string) (finished []string, at *OnlinePositi
 		return nil, nil
 	}
 	o := b.Origin
-	chapterOf := func(uid string) string {
-		if ch, ok := OnlineChapter(uid); ok {
+	chapterOf := func(book, uid string) string {
+		if ch, ok := OnlineChapter(uid); ok && book == bid {
 			return ch
 		}
-		for ch, u := range o.Units {
-			if u == uid {
+		for ch, ref := range o.Units {
+			if ref == refTo(bid, book, uid) {
 				return ch
 			}
 		}
@@ -281,39 +436,65 @@ func (s *Series) OnlineProgress(bid string) (finished []string, at *OnlinePositi
 	}
 	p := s.Progress
 	for _, uid := range p.Finished[bid] {
-		if ch := chapterOf(uid); ch != "" {
+		if from, _ := s.OnlineSource(bid, uid); from != nil && from.ID != bid {
+			continue // moved here from another book
+		}
+		if ch := chapterOf(bid, uid); ch != "" {
 			finished = append(finished, ch)
 		}
 	}
-	if p.Book == bid {
-		if ch := chapterOf(p.Unit); ch != "" {
-			at = &OnlinePosition{Chapter: ch, Page: p.Page, Position: p.Position, UpdatedAt: p.UpdatedAt}
+	for _, ch := range slices.Sorted(maps.Keys(o.Units)) {
+		if book, uid := unitAt(bid, o.Units[ch]); book != bid && p.isFinished(book, uid) {
+			finished = append(finished, ch)
 		}
+	}
+	from, _ := s.OnlineSource(p.Book, p.Unit)
+	if ch := chapterOf(p.Book, p.Unit); ch != "" && (from == nil || from.ID == bid) {
+		at = &OnlinePosition{Chapter: ch, Page: p.Page, Position: p.Position, UpdatedAt: p.UpdatedAt}
 	}
 	return finished, at
 }
 
-// ChapterUnit returns the unit of book bid standing for remote chapter ch:
-// the one downloaded from it, or else its online unit.
-func (s *Series) ChapterUnit(bid, ch string) string {
-	if uid, ok := s.OriginUnit(bid, ch); ok {
-		return uid
+// ChapterUnit returns the unit standing for remote chapter ch of book bid,
+// and its book: the one downloaded from it, or else its online unit.
+func (s *Series) ChapterUnit(bid, ch string) (book, uid string) {
+	if book, uid, ok := s.OriginUnit(bid, ch); ok {
+		return book, uid
 	}
-	return OnlineUnit(ch)
+	return s.onlineBook(bid, ch), OnlineUnit(ch)
 }
 
-// dropOnlineProgress forgets the progress kept for online units of book
-// bid, when it is no longer linked. It returns the progress to write, or nil
-// when unchanged.
-func dropOnlineProgress(p *Progress, bid string) *Progress {
+// UnitNow returns the unit that unit uid of book bid is now, and its book,
+// when uid is an online unit downloaded or moved since.
+func (s *Series) UnitNow(bid, uid string) (book, unit string) {
+	if _, u := s.FindUnit(bid, uid); u != nil {
+		return bid, uid
+	}
+	from, ch := s.OnlineSource(bid, uid)
+	if from != nil {
+		return s.ChapterUnit(from.ID, ch)
+	}
+	if ch, ok := OnlineChapter(uid); ok {
+		for _, b := range s.Books {
+			if book, unit, ok := s.OriginUnit(b.ID, ch); ok && (book == bid || b.ID == bid) {
+				return book, unit
+			}
+		}
+	}
+	return bid, uid
+}
+
+// dropProgress forgets the progress kept for the units of book bid that goes
+// tells. It returns the progress to write, or nil when unchanged.
+func dropProgress(p *Progress, bid string, goes func(uid string) bool) *Progress {
 	if p == nil {
 		return nil
 	}
 	n := *p
 	changed := false
-	if list := p.Finished[bid]; slices.ContainsFunc(list, isOnline) {
+	if list := p.Finished[bid]; slices.ContainsFunc(list, goes) {
 		n.Finished = maps.Clone(p.Finished)
-		list = slices.DeleteFunc(slices.Clone(list), isOnline)
+		list = slices.DeleteFunc(slices.Clone(list), goes)
 		if len(list) == 0 {
 			delete(n.Finished, bid)
 		} else {
@@ -321,7 +502,7 @@ func dropOnlineProgress(p *Progress, bid string) *Progress {
 		}
 		changed = true
 	}
-	if n.Book == bid && isOnline(n.Unit) {
+	if n.Book == bid && goes(n.Unit) {
 		n.Book, n.Unit, n.Page, n.Position = "", "", 0, 0
 		changed = true
 	}
@@ -336,11 +517,13 @@ func isOnline(uid string) bool {
 	return ok
 }
 
-// MapChapter makes unit uid of book bid stand for remote chapter ch, as if
+// MapChapter makes unit uid of book bid stand for remote chapter ch, of the
+// online book bid is linked to or with its online unit moved to bid, as if
 // it had been downloaded from there: the chapter's online unit goes, its
 // place in the manual order and its progress passing to uid, and the
 // chapter is no longer hidden. The chapters uid stood for before are
-// online again. With ch "", uid stands for no chapter any more.
+// online again, in other books too. With ch "", uid stands for no chapter
+// any more.
 func (l *Library) MapChapter(sid, bid, uid, ch string) (*Series, error) {
 	unlock := l.lock(sid)
 	defer unlock()
@@ -348,37 +531,33 @@ func (l *Library) MapChapter(sid, bid, uid, ch string) (*Series, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, u := s.FindUnit(bid, uid)
+	_, u := s.FindUnit(bid, uid)
 	if u == nil || u.Mode == ModeOnline {
 		return nil, ErrNotFound
 	}
-	o := b.Origin
-	if o == nil {
-		return nil, invalid("book has no origin")
-	}
+	var from *Book
 	if ch != "" {
-		if !slices.ContainsFunc(o.Chapters, func(c OriginChapter) bool { return c.ID == ch }) {
+		if from, _ = s.OnlineSource(bid, OnlineUnit(ch)); from == nil {
 			return nil, invalid("線上來源沒有這一章")
 		}
-		if other, ok := s.OriginUnit(bid, ch); ok && other != uid {
-			_, ou := s.FindUnit(bid, other)
+		if book, other, ok := s.OriginUnit(from.ID, ch); ok && (book != bid || other != uid) {
+			_, ou := s.FindUnit(book, other)
 			return nil, invalid("這一章已對應到「%s」", ou.Title)
 		}
 	}
 	m := metaForWrite(s)
-	n := *m.Origins[bid]
-	n.Units = maps.Clone(n.Units)
-	maps.DeleteFunc(n.Units, func(_, v string) bool { return v == uid })
-	next := &n
-	if ch != "" {
-		next = downloaded(next, ch, uid)
-	}
-	if len(next.Units) == 0 {
-		next.Units = nil
-	}
 	m.Origins = maps.Clone(m.Origins)
-	m.Origins[bid] = next
+	for id, o := range m.Origins {
+		n := *o
+		n.Units = maps.Clone(o.Units)
+		maps.DeleteFunc(n.Units, func(_, ref string) bool { return ref == refTo(id, bid, uid) })
+		if len(n.Units) == 0 {
+			n.Units = nil
+		}
+		m.Origins[id] = &n
+	}
 	if ch != "" {
+		m.Origins[from.ID] = downloaded(m.Origins[from.ID], ch, refTo(from.ID, bid, uid))
 		if err := l.adopt(sid, &m, s.Progress, bid, ch, uid); err != nil {
 			return nil, err
 		}

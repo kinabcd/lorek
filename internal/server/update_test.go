@@ -60,10 +60,10 @@ func TestAutoUpdate(t *testing.T) {
 	}
 	waitJob(t, e, res.Job.ID)
 	ser, _ := e.lib.Series(job.Local)
-	if _, ok := ser.OriginUnit("-", "13"); !ok {
+	if _, _, ok := ser.OriginUnit("-", "13"); !ok {
 		t.Fatalf("chapter 3 not downloaded: %+v", ser.Books[0].Origin)
 	}
-	if _, ok := ser.OriginUnit("-", "12"); ok {
+	if _, _, ok := ser.OriginUnit("-", "12"); ok {
 		t.Fatal("chapter 2 was downloaded")
 	}
 	res = checked{}
@@ -95,7 +95,7 @@ func TestAutoUpdate(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		ser, _ := e.lib.Series(job.Local)
-		if _, ok := ser.OriginUnit("-", "14"); ok {
+		if _, _, ok := ser.OriginUnit("-", "14"); ok {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -186,7 +186,7 @@ func TestDownloadRetry(t *testing.T) {
 		t.Fatal("the source of a finished job is still held")
 	}
 	ser, _ := e.lib.Series(job.Local)
-	if _, ok := ser.OriginUnit("-", "12"); !ok {
+	if _, _, ok := ser.OriginUnit("-", "12"); !ok {
 		t.Fatal("chapter 2 not downloaded after retry")
 	}
 	if n := hits("2/0"); n != 1 {

@@ -159,7 +159,7 @@ func (s *Server) moveOut(ls *library.Series, bid string) {
 }
 
 // linkedUnit returns the bookshelf unit standing for chapter ch of book
-// rbook of remote series rsid, when that book is on the bookshelf.
+// rbook of remote series rsid, with its series and book, when that book is on the bookshelf.
 func (s *Server) linkedUnit(rid, rsid, rbook, ch string) (*library.Series, string, string, bool) {
 	lid, _ := s.lib.FindOrigin(rid, rsid)
 	if lid == "" {
@@ -173,7 +173,8 @@ func (s *Server) linkedUnit(rid, rsid, rbook, ch string) (*library.Series, strin
 	if lb == nil {
 		return nil, "", "", false
 	}
-	return ls, lb.ID, ls.ChapterUnit(lb.ID, ch), true
+	bid, uid := ls.ChapterUnit(lb.ID, ch)
+	return ls, bid, uid, true
 }
 
 // progressOf is the reading progress of remote series d as the online
@@ -200,11 +201,11 @@ func (s *Server) progressOf(rid string, d *source.SeriesDetail, st remoteState) 
 		delete(pv.Finished, b.ID)
 		p := ls.Progress
 		for _, u := range b.Units {
-			uid := ls.ChapterUnit(lb.ID, u.ID)
-			if p != nil && slices.Contains(p.Finished[lb.ID], uid) {
+			bid, uid := ls.ChapterUnit(lb.ID, u.ID)
+			if p != nil && slices.Contains(p.Finished[bid], uid) {
 				pv.Finished[b.ID] = append(pv.Finished[b.ID], u.ID)
 			}
-			if p != nil && p.Book == lb.ID && p.Unit == uid && (pv.Unit == "" || !p.UpdatedAt.Before(pv.UpdatedAt)) {
+			if p != nil && p.Book == bid && p.Unit == uid && (pv.Unit == "" || !p.UpdatedAt.Before(pv.UpdatedAt)) {
 				pv.Book, pv.Unit, pv.Page, pv.Position, pv.UpdatedAt = b.ID, u.ID, p.Page, p.Position, p.UpdatedAt
 			}
 		}
@@ -226,12 +227,11 @@ var errSourceGone = errors.New("這一本連結的線上來源已不在設定中
 
 // onlineUnit resolves unit uid of book bid when it is an online unit.
 func (s *Server) onlineUnit(ls *library.Series, bid, uid string) (onlineTarget, bool, error) {
-	ch, ok := library.OnlineChapter(uid)
-	if !ok {
+	if _, ok := library.OnlineChapter(uid); !ok {
 		return onlineTarget{}, false, nil
 	}
-	b := ls.FindBook(bid)
-	if b == nil || b.Origin == nil || !slices.ContainsFunc(b.Origin.Chapters, func(c library.OriginChapter) bool { return c.ID == ch }) {
+	b, ch := ls.OnlineSource(bid, uid)
+	if b == nil {
 		return onlineTarget{}, true, library.ErrNotFound
 	}
 	rm, ok := s.remote(b.Origin.Source)
@@ -311,8 +311,9 @@ func (s *Server) putHidden(w http.ResponseWriter, r *http.Request) {
 	s.respondSeries(w)(s.lib.SetHidden(ls.ID, b.ID, req.Chapters, req.Hidden))
 }
 
-// putMapping makes a unit of a linked book stand for a remote chapter, as
-// if downloaded from there, or with chapter "" for none.
+// putMapping makes a unit stand for a remote chapter, as if downloaded from
+// there, or with chapter "" for none. Its book need not be linked: chapters
+// of other books can be moved there.
 func (s *Server) putMapping(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Unit    string `json:"unit"`
@@ -321,11 +322,7 @@ func (s *Server) putMapping(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ls, b, ok := s.originBook(w, r)
-	if !ok {
-		return
-	}
-	s.respondSeries(w)(s.lib.MapChapter(ls.ID, b.ID, req.Unit, req.Chapter))
+	s.respondSeries(w)(s.lib.MapChapter(r.PathValue("sid"), r.PathValue("bid"), req.Unit, req.Chapter))
 }
 
 func (s *Server) onlineRoutes(mux *http.ServeMux) {

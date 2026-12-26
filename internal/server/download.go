@@ -326,7 +326,7 @@ func (s *Server) startDownload(w http.ResponseWriter, r *http.Request, rm *remot
 				continue
 			}
 			if lb != nil {
-				if _, done := ls.OriginUnit(lb.ID, u.ID); done {
+				if _, _, done := ls.OriginUnit(lb.ID, u.ID); done {
 					continue
 				}
 				// Hidden chapters are downloaded only when picked.
@@ -737,7 +737,7 @@ func (s *Server) runJob(j *Job) {
 		if ls, lerr := s.lib.Series(j.Local); lerr == nil {
 			bid := s.knownBook(j, ls)
 			// It may have been downloaded by another job meanwhile.
-			if _, done := ls.OriginUnit(bid, u.ID); done {
+			if _, _, done := ls.OriginUnit(bid, u.ID); done {
 				s.updateJob(j, func(j *Job) {
 					j.Done++
 					drop(j, u.ID)

@@ -458,7 +458,7 @@ func (l *Library) RenameBook(sid, bid, title string) (*Series, error) {
 		return nil, err
 	}
 	l.pages.forget(join(sid, bid))
-	if s.meta != nil && (s.meta.Order != nil || s.meta.Origins[bid] != nil || s.meta.BookTypes[bid] != "") {
+	if s.meta != nil && (s.meta.Order != nil || len(s.meta.Origins) > 0 || s.meta.BookTypes[bid] != "") {
 		m := metaForWrite(s)
 		if k, ok := m.BookTypes[bid]; ok {
 			setBookType(&m, bid, m.Type)
@@ -474,8 +474,8 @@ func (l *Library) RenameBook(sid, bid, title string) (*Series, error) {
 			}
 			m.Order = &o
 		}
+		m.Origins = renameRefs(m.Origins, map[string]string{bid: nid})
 		if org, ok := m.Origins[bid]; ok {
-			m.Origins = maps.Clone(m.Origins)
 			delete(m.Origins, bid)
 			m.Origins[nid] = org
 		}
@@ -515,9 +515,9 @@ func (l *Library) DeleteBook(sid, bid string) (*Series, error) {
 		return nil, err
 	}
 	l.pages.forget(join(sid, bid))
-	if s.meta != nil && (s.meta.Origins[bid] != nil || s.meta.BookTypes[bid] != "") {
+	if s.meta != nil && (len(s.meta.Origins) > 0 || s.meta.BookTypes[bid] != "") {
 		m := metaForWrite(s)
-		m.Origins = maps.Clone(m.Origins)
+		m.Origins = renameRefs(m.Origins, map[string]string{bid: ""})
 		delete(m.Origins, bid)
 		setBookType(&m, bid, m.Type)
 		if err := l.writeMeta(sid, m); err != nil {
@@ -634,20 +634,30 @@ func (l *Library) SaveArticle(sid, bid, uid, markdown, ifMatch string) (*Article
 }
 
 // MoveUnit renames a unit and/or moves it to another book of the same
-// series. It returns the new unit ID.
+// series; an online unit can only be moved. It returns the new unit ID.
 func (l *Library) MoveUnit(sid, bid, uid, toBook, title string, kind Kind) (*Series, string, error) {
 	unlock := l.lock(sid)
 	defer unlock()
-	rel, mode, _, err := l.unitPath(sid, bid, uid, kind)
-	if err != nil {
-		return nil, "", err
-	}
 	s, err := l.readSeries(sid)
 	if err != nil {
 		return nil, "", err
 	}
 	if toBook == "" {
 		toBook = bid
+	}
+	if b, u := s.FindUnit(bid, uid); u != nil && u.Mode == ModeOnline {
+		if b.Type != kind || s.FindBook(toBook) != nil && s.BookType(toBook) != kind {
+			return nil, "", ErrWrongKind
+		}
+		if title != "" && title != u.Title {
+			return nil, "", invalid("線上章節不能改名")
+		}
+		s, err := l.moveOnline(s, bid, uid, toBook)
+		return s, uid, err
+	}
+	rel, mode, _, err := l.unitPath(sid, bid, uid, kind)
+	if err != nil {
+		return nil, "", err
 	}
 	if s.FindBook(toBook) == nil {
 		return nil, "", ErrNotFound
@@ -682,7 +692,11 @@ func (l *Library) MoveUnit(sid, bid, uid, toBook, title string, kind Kind) (*Ser
 	l.pages.forget(rel)
 	if s.meta != nil {
 		m := metaForWrite(s)
-		changed := originsAfterMove(&m, bid, uid, toBook, nid)
+		var chapters []string
+		if toBook != bid {
+			chapters = s.chaptersIn(bid, uid, toBook)
+		}
+		changed := originsAfterMove(&m, bid, uid, toBook, nid, chapters)
 		if m.Order != nil && len(m.Order.Units) > 0 {
 			o := *m.Order
 			o.Units = cloneMap(o.Units)
@@ -691,7 +705,7 @@ func (l *Library) MoveUnit(sid, bid, uid, toBook, title string, kind Kind) (*Ser
 			} else {
 				o.Units[bid] = slices.DeleteFunc(slices.Clone(o.Units[bid]), func(x string) bool { return x == uid })
 				if len(o.Units[toBook]) > 0 {
-					o.Units[toBook] = append(slices.Clone(o.Units[toBook]), nid)
+					o.Units[toBook] = s.orderWith(toBook, o.Units[toBook], chapters, nid)
 				}
 			}
 			m.Order = &o
@@ -703,15 +717,15 @@ func (l *Library) MoveUnit(sid, bid, uid, toBook, title string, kind Kind) (*Ser
 			}
 		}
 	}
-	if p := s.Progress; p != nil {
+	if p := moveUnitProgress(s.Progress, bid, uid, toBook, nid); p != nil {
 		np := *p
-		if np.Book == bid && np.Unit == uid {
-			np.Book, np.Unit = toBook, nid
-		}
-		if p.isFinished(bid, uid) {
-			np.Finished = cloneMap(np.Finished)
-			np.setFinished(bid, uid, false)
-			np.setFinished(toBook, nid, true)
+		// What was read of the chapters as online units counts for nid.
+		if s.meta != nil && toBook != bid {
+			for _, ch := range s.chaptersIn(bid, uid, toBook) {
+				if n := renameUnit(&Meta{}, &np, toBook, OnlineUnit(ch), nid); n != nil {
+					np = *n
+				}
+			}
 		}
 		if err := l.writeProgress(sid, np); err != nil {
 			return nil, "", err

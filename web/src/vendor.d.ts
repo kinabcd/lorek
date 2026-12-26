@@ -21,6 +21,8 @@ declare module "sortablejs" {
     dragged: HTMLElement;
     from: HTMLElement;
     to: HTMLElement;
+    // the item, or empty list, it would go beside
+    related: HTMLElement;
   }
   export interface Options {
     group?: string | { name: string; pull?: boolean | "clone"; put?: boolean };
@@ -35,6 +37,13 @@ declare module "sortablejs" {
     chosenClass?: string;
     dragClass?: string;
     avoidImplicitDeselect?: boolean;
+    // fills in what a native drag carries; not called for a touch
+    setData?: (data: DataTransfer, item: HTMLElement) => void;
+    // the item is pressed, before it is dragged
+    onChoose?: (event: SortableEvent) => void;
+    onStart?: (event: SortableEvent) => void;
+    // the item went to another place, while it is still dragged
+    onChange?: (event: SortableEvent) => void;
     onEnd?: (event: SortableEvent) => void;
     // returning false cancels the move
     onMove?: (event: MoveEvent) => boolean | -1 | 1 | void;
@@ -47,6 +56,11 @@ declare module "sortablejs" {
     static mount(...plugins: unknown[]): void;
     // select and deselect are added by the MultiDrag plugin.
     static utils: { select(el: HTMLElement): void; deselect(el: HTMLElement): void };
+    // the copy that follows a touch, or null in a native drag
+    static ghost: HTMLElement | null;
+    // moves made between the two are animated
+    captureAnimationState(): void;
+    animateAll(): void;
     toArray(): string[];
     destroy(): void;
   }

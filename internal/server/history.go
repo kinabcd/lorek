@@ -143,7 +143,8 @@ func (h *history) toLocal(s *Server, rid, rsid, sid string) {
 		if bid == "" {
 			return slices.Insert(list, i, e) // a novel volume not on the bookshelf
 		}
-		n := localEntry(ls, bid, ls.ChapterUnit(bid, e.Unit), e.Page, e.Position, e.UpdatedAt)
+		book, uid := ls.ChapterUnit(bid, e.Unit)
+		n := localEntry(ls, book, uid, e.Page, e.Position, e.UpdatedAt)
 		return slices.Insert(list, i, n)
 	})
 }
@@ -158,11 +159,15 @@ func (h *history) toRemote(s *Server, ls *library.Series, bid string) {
 	o := b.Origin
 	h.change(s, func(list []historyEntry) []historyEntry {
 		i := slices.IndexFunc(list, func(x historyEntry) bool { return x.Series == ls.ID })
-		if i < 0 || list[i].Book != bid {
+		if i < 0 {
 			return list
 		}
 		e := list[i]
 		ch, ok := library.OnlineChapter(e.Unit)
+		// An online unit may be in another book than that of its chapter.
+		if from, _ := ls.OnlineSource(e.Book, e.Unit); from != nil && from.ID != bid || from == nil && e.Book != bid {
+			return list
+		}
 		if !ok {
 			for c, u := range o.Units {
 				if u == e.Unit {
@@ -212,13 +217,12 @@ func (s *Server) getHistory(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			it.Name, it.HasCover, it.CoverVersion = ls.Name, ls.HasCover, ls.CoverVersion
-			// An online unit downloaded since is read as the download.
-			if _, u := ls.FindUnit(e.Book, e.Unit); u == nil {
-				if ch, ok := library.OnlineChapter(e.Unit); ok {
-					if uid, ok := ls.OriginUnit(e.Book, ch); ok {
-						it.Unit = uid
-					}
+			// An online unit downloaded or moved since is read as it is now.
+			if book, uid := ls.UnitNow(e.Book, e.Unit); uid != e.Unit || book != e.Book {
+				if b := ls.FindBook(book); b != nil && book != e.Book {
+					it.BookTitle = b.Title
 				}
+				it.Book, it.Unit = book, uid
 			}
 		} else if rm, ok := s.remote(e.Source); ok {
 			it.SourceName = rm.cfg.Name

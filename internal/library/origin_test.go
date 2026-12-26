@@ -53,10 +53,10 @@ func TestImportChapter(t *testing.T) {
 	if u1 != "第1話.cbz" || u2 != "第1話 (2).cbz" {
 		t.Fatalf("units %q %q", u1, u2)
 	}
-	if u, ok := s.OriginUnit("-", "c2"); !ok || u != u2 {
+	if _, u, ok := s.OriginUnit("-", "c2"); !ok || u != u2 {
 		t.Fatalf("OriginUnit = %q %v", u, ok)
 	}
-	if _, ok := s.OriginUnit("-", "c3"); ok {
+	if _, _, ok := s.OriginUnit("-", "c3"); ok {
 		t.Fatal("unknown chapter found")
 	}
 	// Deleting a unit makes it count as not downloaded.
@@ -64,7 +64,7 @@ func TestImportChapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = l.Series(s.ID)
-	if _, ok := s.OriginUnit("-", "c1"); ok {
+	if _, _, ok := s.OriginUnit("-", "c1"); ok {
 		t.Fatal("deleted unit still found")
 	}
 	if _, _, err := l.ImportChapter(s.ID, "-", "壞檔", "c9", bytes.NewReader([]byte("nope"))); !errors.Is(err, ErrInvalid) {
@@ -107,16 +107,16 @@ func TestBookOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ = l.Series(s.ID)
-	if u, ok := s.OriginUnit("外傳集", "b1"); !ok || u != "外傳 第1話.cbz" {
+	if _, u, ok := s.OriginUnit("外傳集", "b1"); !ok || u != "外傳 第1話.cbz" {
 		t.Fatalf("after renames: %q %v", u, ok)
 	}
-	// Moving a unit to another book drops it from the old one.
+	// Moved to another book, a unit still counts for its chapter.
 	if _, _, err := l.MoveUnit(s.ID, "外傳集", "外傳 第1話.cbz", "本篇", "", KindComic); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = l.Series(s.ID)
-	if _, ok := s.OriginUnit("外傳集", "b1"); ok {
-		t.Fatal("moved unit still counted")
+	if b, u, ok := s.OriginUnit("外傳集", "b1"); !ok || b != "本篇" || u != "外傳 第1話.cbz" {
+		t.Fatalf("after a move: %q %q %v", b, u, ok)
 	}
 	// Deleting a book removes its link.
 	if _, err := l.DeleteBook(s.ID, "外傳集"); err != nil {
@@ -181,7 +181,7 @@ func TestImportArticle(t *testing.T) {
 	if b := ser.OriginBook("home", "9", "v2"); b != nil {
 		t.Fatalf("OriginBook other book = %+v", b)
 	}
-	if u, ok := ser.OriginUnit("第一卷", "c1"); !ok || u != uid {
+	if _, u, ok := ser.OriginUnit("第一卷", "c1"); !ok || u != uid {
 		t.Fatalf("OriginUnit = %q %v", u, ok)
 	}
 	a, err := l.Article(s.ID, "第一卷", uid)

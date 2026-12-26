@@ -192,7 +192,7 @@ func (s *Server) checkOrigin(ctx context.Context, rm *remote, ls *library.Series
 			case lb != nil:
 				mode = lb.Origin.UpdateMode()
 				for _, u := range b.Units {
-					if _, done := ls.OriginUnit(lb.ID, u.ID); !done && !slices.Contains(st.Known, u.ID) && !lb.Origin.IsHidden(u.ID) {
+					if _, _, done := ls.OriginUnit(lb.ID, u.ID); !done && !slices.Contains(st.Known, u.ID) && !lb.Origin.IsHidden(u.ID) {
 						fresh = append(fresh, u)
 					}
 				}

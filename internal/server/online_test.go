@@ -114,7 +114,7 @@ func TestOnlineUnitsAPI(t *testing.T) {
 	e.json("POST", "/api/remote/home/series/7/download", downloadRequest{Chapters: []string{"12"}}, &job)
 	waitJob(t, e, job.ID)
 	ls, _ = e.lib.Series(sid)
-	uid, ok := ls.OriginUnit("-", "12")
+	_, uid, ok := ls.OriginUnit("-", "12")
 	if !ok || !slices.Equal(ls.Books[0].Origin.Hidden, []string{"14"}) || !slices.Contains(ls.Progress.Finished["-"], uid) {
 		t.Fatalf("after download %v %+v %+v", ok, ls.Books[0].Origin.Hidden, ls.Progress)
 	}
@@ -192,5 +192,65 @@ func TestAddAutoUpdate(t *testing.T) {
 	got, _ := e.lib.Series(job.Local)
 	if o := got.Books[0].Origin; o == nil || o.NoAutoUpdate {
 		t.Fatalf("added with auto asked: %+v", o)
+	}
+}
+
+// An online unit moved to a book that is not linked is read there, counts as
+// not downloaded for the online series, and is downloaded there.
+func TestMovedOnlineUnit(t *testing.T) {
+	updatePause = 0
+	e := newEnv(t)
+	fake := fakeSuwayomi(t)
+	if resp := e.json("PUT", "/api/sources", []config.Source{suwa("home", "家裡", fake.URL, true)}, nil); resp.StatusCode != 200 {
+		t.Fatalf("sources: %d", resp.StatusCode)
+	}
+	var job Job
+	if resp := e.json("POST", "/api/remote/home/series/7/download", downloadRequest{Chapters: []string{"11"}}, &job); resp.StatusCode != 202 {
+		t.Fatalf("download: %d", resp.StatusCode)
+	}
+	waitJob(t, e, job.ID)
+	sid := job.Local
+	if _, err := e.lib.CreateBook(sid, "特別", library.KindComic); err != nil {
+		t.Fatal(err)
+	}
+	e.json("PUT", "/api/remote/home/series/7/progress", library.ProgressUpdate{Unit: "12", Page: 1, Finished: true}, nil)
+	var moved unitResponse
+	if resp := e.json("PATCH", "/api/comic/"+seg(sid, "-", "~12"), moveRequest{Book: "特別"}, &moved); resp.StatusCode != 200 || moved.Unit != "~12" {
+		t.Fatalf("move: %d %+v", resp.StatusCode, moved)
+	}
+	var ch chapterResponse
+	if resp := e.json("GET", "/api/comic/"+seg(sid, "特別", "~12"), nil, &ch); resp.StatusCode != 200 || len(ch.Pages) != 2 || ch.Mode != library.ModeOnline {
+		t.Fatalf("read: %d %+v", resp.StatusCode, ch)
+	}
+	var rs remoteSeriesResponse
+	e.json("GET", "/api/remote/home/series/7", nil, &rs)
+	if c := rs.Chapters[1]; c.Downloaded != "" || !c.Finished || rs.Progress.Unit != "12" {
+		t.Fatalf("remote view %+v %+v", c, rs.Progress)
+	}
+	history := func() historyItem {
+		t.Helper()
+		var hist []historyItem
+		e.json("GET", "/api/history", nil, &hist)
+		if len(hist) != 1 {
+			t.Fatalf("history %+v", hist)
+		}
+		return hist[0]
+	}
+	if h := history(); h.Book != "特別" || h.Unit != "~12" || h.BookTitle != "特別" {
+		t.Fatalf("history after the move %+v", h)
+	}
+
+	job = Job{}
+	if resp := e.json("POST", "/api/remote/home/series/7/download", downloadRequest{All: true}, &job); resp.StatusCode != 202 {
+		t.Fatalf("download all: %d", resp.StatusCode)
+	}
+	waitJob(t, e, job.ID)
+	ls, _ := e.lib.Series(sid)
+	book, uid, ok := ls.OriginUnit("-", "12")
+	if b := ls.FindBook("特別"); !ok || book != "特別" || len(b.Units) != 1 || b.Units[0].ID != uid || !b.Units[0].Finished {
+		t.Fatalf("downloaded into %q %q: %+v", book, uid, b)
+	}
+	if h := history(); h.Book != "特別" || h.Unit != uid {
+		t.Fatalf("history after the download %+v", h)
 	}
 }

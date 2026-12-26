@@ -76,6 +76,9 @@ export interface BookOrigin {
   id: string;
   // book is the volume of the remote series whose chapters go here.
   book?: string;
+  // remote chapter ID to the unit downloaded from it, "<book>/<unit>" when
+  // it was moved to another book, "<book>/~<chapter>" when it was moved
+  // there without being downloaded
   units?: Record<string, string>;
   // remote chapters hidden from the book
   hidden?: string[];
@@ -749,8 +752,9 @@ export const unlinkBook = (sid: string, bid: string) => json<Series>("DELETE", `
 export const setHidden = (sid: string, bid: string, chapters: string[], hidden: boolean) =>
   json<Series>("PUT", `${bpath(sid, bid)}/hidden`, { chapters, hidden });
 
-// mapChapter makes unit uid of a linked book stand for remote chapter, as
-// if downloaded from there; chapter "" makes it stand for none.
+// mapChapter makes unit uid of a book stand for remote chapter, as
+// if downloaded from there; chapter "" makes it stand for none. The book need
+// not be linked: units standing for chapters can be moved there.
 export const mapChapter = (sid: string, bid: string, unit: string, chapter: string) =>
   json<Series>("PUT", `${bpath(sid, bid)}/mapping`, { unit, chapter });
 

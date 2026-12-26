@@ -422,15 +422,17 @@ func (s *Server) moveUnit(kind library.Kind) http.HandlerFunc {
 func (s *Server) deleteUnit(kind library.Kind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sid, bid, uid := ids(r)
-		var chapters []string
+		var chapters []library.ChapterRef
 		if r.URL.Query().Get("hide") != "" {
 			if ls, err := s.lib.Series(sid); err == nil {
 				chapters = ls.OriginChapters(bid, uid)
 			}
 		}
 		ls, err := s.lib.DeleteUnit(sid, bid, uid, kind)
-		if err == nil && len(chapters) > 0 {
-			ls, err = s.lib.SetHidden(sid, bid, chapters, true)
+		for _, c := range chapters {
+			if err == nil {
+				ls, err = s.lib.SetHidden(sid, c.Book, []string{c.Chapter}, true)
+			}
 		}
 		s.respondSeries(w)(ls, err)
 	}
